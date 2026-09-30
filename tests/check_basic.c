@@ -21,7 +21,25 @@
 #include "bruteforce.h"
 #include "dictionary.h"
 #include "plaintext.h"
+#include "zc.h"
 #include "zip.h"
+
+START_TEST(test_saturating_add)
+{
+	ck_assert(saturating_add(2, 3) == 5);
+	ck_assert(saturating_add(UINT64_MAX - 1, 1) == UINT64_MAX);
+	ck_assert(saturating_add(UINT64_MAX - 1, 2) == UINT64_MAX);
+}
+END_TEST
+
+START_TEST(test_saturating_multiply)
+{
+	ck_assert(saturating_multiply(0, UINT64_MAX) == 0);
+	ck_assert(saturating_multiply(6, 7) == 42);
+	ck_assert(saturating_multiply(UINT64_MAX, 1) == UINT64_MAX);
+	ck_assert(saturating_multiply(UINT64_MAX, 2) == UINT64_MAX);
+}
+END_TEST
 
 START_TEST(test_zc_zip_lifecycle)
 {
@@ -78,6 +96,8 @@ Suite *basic_suite(void)
 
 	tc_core = tcase_create("Core");
 
+	tcase_add_test(tc_core, test_saturating_add);
+	tcase_add_test(tc_core, test_saturating_multiply);
 	tcase_add_test(tc_core, test_zc_zip_lifecycle);
 	tcase_add_test(tc_core, test_zc_dictionary_lifecycle);
 	tcase_add_test(tc_core, test_zc_bruteforce_lifecycle);

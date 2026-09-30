@@ -222,9 +222,30 @@ This mode tries every password from the given dictionary file. If no
 dictionary file is provided, the program reads passwords from standard
 input (`stdin`).
 
+With `--markov`, the input trains a first-order byte model instead. The model
+generates likely passwords from learned starting-character and transition
+frequencies; input words are not tried verbatim. Generation is split into
+independent prefix trees and searched by multiple CPU workers. Case and byte
+values are preserved, while empty lines are ignored.
+
 ### Options
 
 `-d, --dictionary` reads passwords from the specified file.
+
+`--markov` enables Markov training and generated-password mode.
+
+`--markov-threshold=N` retains the top `N` choices for every model state
+(default: 16, range: 1 through 255). Sparse states fall back to globally
+common bytes.
+
+`--min-length=N` and `-l, --length=N` select the generated length range
+(defaults: 1 through 8, maximum: 16). Lengths seen most often during training
+are searched first.
+
+`--max-candidates=N` stops after the first `N` candidates in the generated
+search space. If omitted, the reduced search space is exhaustive.
+
+`-t, --threads=N|auto` selects the Markov worker count (default: `auto`).
 
 `-S, --stats` prints runtime statistics.
 
@@ -238,6 +259,11 @@ Try all passwords from `words.dict`:
 Use John the Ripper to generate more passwords:
 
     john --wordlist=words.dict --rules --stdout | yazc dictionary archive.zip
+
+Train a Markov model and generate six- through ten-byte passwords:
+
+    yazc dictionary --markov -d words.dict --min-length=6 --length=10 \
+        --markov-threshold=16 --threads=auto archive.zip
 
 ## Plaintext
 
@@ -326,6 +352,16 @@ Another tool you can use is `zipinfo`.
 Run the CPU attack benchmarks with:
 
     scripts/benchmark-attacks.sh
+
+To compare Markov candidate generation and validation with 1, 2, 4, and
+automatically selected worker counts, run the stable seven-byte workload:
+
+    scripts/benchmark-markov.sh
+
+The corpus ranks the archive password, `zzzzzzz`, late in the generated search
+space. Set `RUNS` to collect multiple samples; the script reports the actual
+candidate count because parallel workers can reach the winning prefix at
+slightly different times.
 
 Set `VULKAN_DEVICE` to append the fixed-length Vulkan workload to the report:
 

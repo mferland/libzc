@@ -26,6 +26,16 @@
 struct zc_dictionary *ctx;
 char pw[LEN];
 
+static struct zc_dictionary_markov_config markov_config(long threads)
+{
+	return (struct zc_dictionary_markov_config){
+		.min_length = 6,
+		.max_length = 6,
+		.threshold = 5,
+		.threads = threads,
+	};
+}
+
 static void setup()
 {
 	ck_assert_int_eq(zc_dictionary_new(&ctx), 0);
@@ -51,17 +61,20 @@ END_TEST
 
 START_TEST(test_start_requires_initialization)
 {
-	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw,
-					     LEN), -1);
+	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, LEN),
+			 -1);
 }
 END_TEST
 
 START_TEST(test_start_rejects_small_buffer)
 {
 	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
-	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, 0), -1);
-	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, 1), -1);
-	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, 2), -1);
+	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, 0),
+			 -1);
+	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, 1),
+			 -1);
+	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, 2),
+			 -1);
 }
 END_TEST
 
@@ -75,7 +88,8 @@ END_TEST
 START_TEST(test_dictionary_success)
 {
 	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
-	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, LEN), 0);
+	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "dict.txt", pw, LEN),
+			 0);
 	ck_assert_str_eq(pw, "noradi");
 }
 END_TEST
@@ -83,7 +97,109 @@ END_TEST
 START_TEST(test_dictionary_password_not_found)
 {
 	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
-	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "pw.txt", pw, LEN), 1);
+	ck_assert_int_eq(zc_dictionary_start(ctx, DATADIR "pw.txt", pw, LEN),
+			 1);
+}
+END_TEST
+
+START_TEST(test_markov_requires_training)
+{
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), -1);
+}
+END_TEST
+
+START_TEST(test_markov_training_statistics)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+	size_t lengths[1];
+
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config),
+			 0);
+	ck_assert_uint_eq(zc_dictionary_training_words(ctx), 5);
+	ck_assert_uint_eq(zc_dictionary_training_bytes(ctx), 23);
+	ck_assert_uint_eq(zc_dictionary_markov_alphabet_size(ctx), 10);
+	ck_assert_uint_eq(zc_dictionary_markov_threshold(ctx), 5);
+	ck_assert_uint_eq(zc_dictionary_markov_length_order(ctx, lengths, 1),
+			  1);
+	ck_assert_uint_eq(lengths[0], 6);
+}
+END_TEST
+
+START_TEST(test_markov_success_single_thread)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config),
+			 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 0);
+	ck_assert_str_eq(pw, "noradi");
+	ck_assert_uint_eq(zc_dictionary_markov_threads(ctx), 1);
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 9377);
+}
+END_TEST
+
+START_TEST(test_markov_accepts_exact_output_buffer)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+	char password[7];
+
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config),
+			 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, password, 6), -1);
+	ck_assert_int_eq(
+		zc_dictionary_markov_start(ctx, password, sizeof(password)), 0);
+	ck_assert_str_eq(password, "noradi");
+}
+END_TEST
+
+START_TEST(test_markov_success_multiple_threads)
+{
+	struct zc_dictionary_markov_config config = markov_config(4);
+
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config),
+			 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 0);
+	ck_assert_str_eq(pw, "noradi");
+	ck_assert_uint_eq(zc_dictionary_markov_threads(ctx), 4);
+}
+END_TEST
+
+START_TEST(test_markov_candidate_limit)
+{
+	struct zc_dictionary_markov_config config = markov_config(4);
+
+	config.max_candidates_set = true;
+	config.max_candidates = 9000;
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config),
+			 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 1);
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 9000);
+}
+END_TEST
+
+START_TEST(test_markov_does_not_create_idle_workers)
+{
+	struct zc_dictionary_markov_config config = markov_config(4);
+
+	config.threshold = 1;
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config),
+			 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 1);
+	ck_assert_uint_eq(zc_dictionary_markov_threads(ctx), 1);
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 1);
 }
 END_TEST
 
@@ -104,6 +220,13 @@ Suite *dictionary_suite(void)
 	tcase_add_test(tc_core, test_dictionary_not_found);
 	tcase_add_test(tc_core, test_dictionary_success);
 	tcase_add_test(tc_core, test_dictionary_password_not_found);
+	tcase_add_test(tc_core, test_markov_requires_training);
+	tcase_add_test(tc_core, test_markov_training_statistics);
+	tcase_add_test(tc_core, test_markov_success_single_thread);
+	tcase_add_test(tc_core, test_markov_accepts_exact_output_buffer);
+	tcase_add_test(tc_core, test_markov_success_multiple_threads);
+	tcase_add_test(tc_core, test_markov_candidate_limit);
+	tcase_add_test(tc_core, test_markov_does_not_create_idle_workers);
 	suite_add_tcase(s, tc_core);
 
 	return s;

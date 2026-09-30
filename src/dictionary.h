@@ -19,15 +19,41 @@
 #ifndef DICTIONARY_H
 #define DICTIONARY_H
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+
+#define ZC_DICTIONARY_MARKOV_THRESHOLD_DEFAULT 16
+
+struct zc_dictionary_markov_config {
+	size_t min_length;
+	size_t max_length;
+	size_t threshold;
+	uint64_t max_candidates;
+	long threads;
+	bool max_candidates_set;
+};
 
 struct zc_dictionary;
 
 void zc_dictionary_destroy(struct zc_dictionary *ctx);
 int zc_dictionary_new(struct zc_dictionary **ctx);
 int zc_dictionary_init(struct zc_dictionary *ctx, const char *filename);
-int zc_dictionary_start(struct zc_dictionary *ctx, const char *dictionary_filename,
-			char *pw,
-			size_t len);
+int zc_dictionary_start(struct zc_dictionary *ctx,
+			const char *dictionary_filename, char *pw, size_t len);
+
+int zc_dictionary_markov_train(struct zc_dictionary *ctx,
+			       const char *dictionary_filename,
+			       const struct zc_dictionary_markov_config *config);
+int zc_dictionary_markov_start(struct zc_dictionary *ctx, char *pw, size_t len);
+
+uint64_t zc_dictionary_passwords_tested(const struct zc_dictionary *ctx);
+uint64_t zc_dictionary_training_words(const struct zc_dictionary *ctx);
+uint64_t zc_dictionary_training_bytes(const struct zc_dictionary *ctx);
+size_t zc_dictionary_markov_alphabet_size(const struct zc_dictionary *ctx);
+size_t zc_dictionary_markov_threshold(const struct zc_dictionary *ctx);
+size_t zc_dictionary_markov_threads(const struct zc_dictionary *ctx);
+size_t zc_dictionary_markov_length_order(const struct zc_dictionary *ctx,
+					 size_t *lengths, size_t capacity);
 
 #endif /* DICTIONARY_H */

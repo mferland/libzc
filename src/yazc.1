@@ -278,15 +278,45 @@ command and exit.
 The
 .B dictionary
 command expects one password per line. If no dictionary file is specified,
-passwords are read from standard input.
+passwords are read from standard input. With
+.BR --markov ,
+the input trains a first-order byte model and is not tried verbatim. Passwords
+are generated from ranked starting-character and transition frequencies and
+searched by multiple CPU workers.
 .TP
 .BR \-d ", " \-\-dictionary=\fIFILE\fR
-Read passwords from
+Read passwords or Markov training data from
 .I FILE
 instead of standard input.
 .TP
+.B \-\-markov
+Train a Markov model from the input and generate password candidates.
+.TP
+.BI \-\-markov-threshold= N
+Keep the top
+.I N
+choices for each model state. The default is 16 and the valid range is 1
+through 255.
+.TP
+.BI \-\-min-length= N
+Set the minimum generated password length. The default is 1.
+.TP
+.BR \-l ", " \-\-length=\fIN\fR
+Set the maximum generated password length. The default is 8 and the maximum
+is 16.
+.TP
+.BI \-\-max-candidates= N
+Stop after testing
+.I N
+generated candidates. Without this option, the threshold-reduced search space
+is exhaustive.
+.TP
+.BR \-t ", " \-\-threads=\fIN\fR|auto
+Select the number of Markov worker threads. The default is
+.BR auto .
+.TP
 .BR \-S ", " \-\-stats
-Print the selected input, archive name, and runtime statistics.
+Print model, worker, training, attack, and candidate-rate statistics.
 .TP
 .BR \-h ", " \-\-help
 Display help for the
@@ -414,6 +444,14 @@ Read dictionary passwords from a file:
 .nf
 .RS
 yazc dictionary -d words.dict archive.zip
+.RE
+.fi
+.PP
+Train a Markov model and generate passwords between six and ten bytes:
+.PP
+.nf
+.RS
+yazc dictionary --markov -d words.dict --min-length=6 --length=10 archive.zip
 .RE
 .fi
 .PP

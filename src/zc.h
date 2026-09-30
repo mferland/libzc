@@ -105,6 +105,9 @@ bool decrypt_headers(const struct zc_key *k, const struct zc_header *h,
 void decrypt(const unsigned char *in, unsigned char *out, size_t len,
 	     const struct zc_key *key);
 
+uint64_t saturating_add(uint64_t first, uint64_t second);
+uint64_t saturating_multiply(uint64_t first, uint64_t second);
+
 size_t threads_to_create(long forced);
 
 #endif /* ZC_H */

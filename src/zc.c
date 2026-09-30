@@ -20,6 +20,20 @@
 #include "decrypt_byte.h"
 #include "zc.h"
 
+uint64_t saturating_add(uint64_t first, uint64_t second)
+{
+	if (UINT64_MAX - first < second)
+		return UINT64_MAX;
+	return first + second;
+}
+
+uint64_t saturating_multiply(uint64_t first, uint64_t second)
+{
+	if (first && second > UINT64_MAX / first)
+		return UINT64_MAX;
+	return first * second;
+}
+
 void decrypt(const unsigned char *in, unsigned char *out, size_t len,
 	     const struct zc_key *key)
 {
