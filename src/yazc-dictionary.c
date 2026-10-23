@@ -32,6 +32,7 @@
 #include "log.h"
 #include "markov.h"
 #include "yazc.h"
+#include "zc.h"
 
 #define LINE_BUF_LEN 256
 
@@ -106,14 +107,19 @@ static int parse_candidate_limit(const char *value, uint64_t *result)
 	char *end;
 	uintmax_t number;
 
+	if (strchr(value, '-'))
+		goto invalid;
+
 	errno = 0;
 	number = strtoumax(value, &end, 10);
-	if (errno || !*value || *end || !number || number > UINT64_MAX) {
-		cli_err("maximum candidate count must be a positive integer.\n");
-		return -1;
-	}
+	if (errno || !*value || *end || !number || number > UINT64_MAX)
+		goto invalid;
 	*result = (uint64_t)number;
 	return 0;
+
+invalid:
+	cli_err("maximum candidate count must be a positive integer.\n");
+	return -1;
 }
 
 static int parse_threads(const char *value, long *result)
@@ -182,7 +188,7 @@ static void print_length_order(const struct zc_dictionary *ctx)
 {
 	size_t lengths[ZC_PW_MAXLEN];
 	size_t count = zc_dictionary_markov_length_order(
-		ctx, lengths, sizeof(lengths) / sizeof(lengths[0]));
+		ctx, lengths, ARRAY_SIZE(lengths));
 
 	printf("Length search order:");
 	for (size_t i = 0; i < count; ++i)

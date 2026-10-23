@@ -28,8 +28,7 @@
 #include "config.h"
 #include "log.h"
 #include "yazc.h"
-
-#define ARRAY_SIZE(array) (sizeof(array) / sizeof(array[0]))
+#include "zc.h"
 
 static const char options_s[] = "+hV";
 static const struct option options[] = {

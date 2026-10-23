@@ -25,6 +25,8 @@
 
 #include "crc32.h"
 
+#define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+
 #define MULT           134775813u
 #define MULTINV        3645876429u /* modular multiplicative inverse mod2^32 */
 #define KEY0           0x12345678

@@ -61,6 +61,17 @@ grep -q -- "--markov" "$tmpdir/dictionary-help.err"
 grep -q -- "--markov-threshold" "$tmpdir/dictionary-help.err"
 grep -q -- "--max-candidates" "$tmpdir/dictionary-help.err"
 
+for limit in -1 ' -1' -18446744073709551615 0 18446744073709551616; do
+	if "$YAZC" dictionary --markov --max-candidates="$limit" \
+		"$test_srcdir/noradi.zip" \
+		>"$tmpdir/invalid-limit.out" 2>"$tmpdir/invalid-limit.err"; then
+		echo "dictionary accepted invalid candidate limit: $limit" >&2
+		exit 1
+	fi
+	grep -q 'maximum candidate count must be a positive integer' \
+		"$tmpdir/invalid-limit.err"
+done
+
 "$YAZC" dictionary --markov -d "$test_srcdir/markov.txt" \
 	--min-length 6 --length 6 --markov-threshold 5 --threads 1 -S \
 	"$test_srcdir/noradi.zip" \

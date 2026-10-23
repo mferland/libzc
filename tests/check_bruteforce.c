@@ -22,6 +22,7 @@
 
 #include "bruteforce.h"
 #include "mask_parser.h"
+#include "zc.h"
 
 struct zc_bruteforce *ctx;
 
@@ -783,13 +784,11 @@ Suite *bruteforce_suite(void)
 	tcase_add_test(tc_core, test_bruteforce_mask);
 	tcase_add_test(tc_core, test_bruteforce_mask_literals);
 	tcase_add_loop_test(tc_core, test_bruteforce_mask_ranges, 0,
-			    sizeof(mask_range_cases) / sizeof(mask_range_cases[0]));
+			    ARRAY_SIZE(mask_range_cases));
 	tcase_add_loop_test(tc_core, test_bruteforce_mask_placeholders, 0,
-			    sizeof(mask_placeholder_cases) /
-			    sizeof(mask_placeholder_cases[0]));
+			    ARRAY_SIZE(mask_placeholder_cases));
 	tcase_add_loop_test(tc_core, test_bruteforce_mask_maxlen, 0,
-			    sizeof(mask_maxlen_cases) /
-			    sizeof(mask_maxlen_cases[0]));
+			    ARRAY_SIZE(mask_maxlen_cases));
 	tcase_add_test(tc_core, test_bruteforce_initial_password_boundary);
 	tcase_add_test(tc_core, test_bruteforce_skips_password_before_initial);
 	tcase_add_test(tc_core, test_bruteforce_mask_skips_password_before_initial);

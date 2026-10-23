@@ -31,8 +31,7 @@ static void finish_word(struct zc_markov_model *model, size_t length)
 		return;
 
 	model->training_words = saturating_add(model->training_words, 1);
-	if (length < sizeof(model->length_frequency) /
-			     sizeof(model->length_frequency[0])) {
+	if (length < ARRAY_SIZE(model->length_frequency)) {
 		model->length_frequency[length] =
 			saturating_add(model->length_frequency[length], 1);
 	}
@@ -196,8 +195,7 @@ size_t zc_markov_length_order(const struct zc_markov_model *model,
 	size_t count;
 
 	if (!model || !lengths || min_length < 1 || max_length < min_length ||
-	    max_length >= sizeof(model->length_frequency) /
-				  sizeof(model->length_frequency[0]))
+	    max_length >= ARRAY_SIZE(model->length_frequency))
 		return 0;
 
 	count = max_length - min_length + 1;
