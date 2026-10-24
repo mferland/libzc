@@ -46,7 +46,11 @@ struct markov_worker {
 	char password[ZC_PW_MAXLEN + 1];
 	size_t batch_count;
 	struct zc_key batch_keys[ZC_HEADER_BATCH_SIZE];
-	uint8_t batch_passwords[ZC_HEADER_BATCH_SIZE][ZC_PW_MAXLEN + 1];
+	uint8_t batch_suffixes[ZC_HEADER_BATCH_SIZE];
+	uint8_t batch_prefixes[ZC_HEADER_BATCH_SIZE][ZC_PW_MAXLEN];
+	uint8_t batch_prefix_indices[ZC_HEADER_BATCH_SIZE];
+	size_t batch_prefix_count;
+	size_t batch_prefix_length;
 };
 
 struct markov_task {
@@ -273,6 +277,7 @@ static bool markov_flush_batch(struct markov_worker *worker)
 						 &ctx->header[0], count);
 
 	worker->batch_count = 0;
+	worker->batch_prefix_count = 0;
 	for (size_t lane = 0; lane < count; ++lane) {
 		const struct zc_key *key = &worker->batch_keys[lane];
 
@@ -286,8 +291,12 @@ static bool markov_flush_batch(struct markov_worker *worker)
 			continue;
 
 		pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, NULL);
-		memcpy(worker->password, worker->batch_passwords[lane],
-		       sizeof(worker->password));
+		memcpy(worker->password,
+		       worker->batch_prefixes[worker->batch_prefix_indices[lane]],
+		       worker->batch_prefix_length);
+		worker->password[worker->batch_prefix_length] =
+			worker->batch_suffixes[lane];
+		worker->password[worker->batch_prefix_length + 1] = '\0';
 		worker->found = true;
 		return true;
 	}
@@ -295,14 +304,20 @@ static bool markov_flush_batch(struct markov_worker *worker)
 }
 
 static bool markov_queue_candidate(struct markov_worker *worker,
-				  const uint8_t *password,
-				  const struct zc_key *key)
+				  const uint8_t *prefix, uint8_t suffix,
+				  const struct zc_key *key, bool new_prefix)
 {
 	size_t lane = worker->batch_count;
 
+	/* Retain each distinct prefix once, even when a batch spans prefixes. */
+	if (new_prefix || !lane) {
+		memcpy(worker->batch_prefixes[worker->batch_prefix_count], prefix,
+		       worker->batch_prefix_length);
+		++worker->batch_prefix_count;
+	}
+	worker->batch_prefix_indices[lane] = worker->batch_prefix_count - 1;
 	worker->batch_keys[lane] = *key;
-	memcpy(worker->batch_passwords[lane], password,
-	       sizeof(worker->batch_passwords[lane]));
+	worker->batch_suffixes[lane] = suffix;
 	++worker->batch_count;
 	return worker->batch_count == ZC_HEADER_BATCH_SIZE &&
 	       markov_flush_batch(worker);
@@ -320,8 +335,10 @@ static bool markov_walk(struct markov_worker *worker, uint8_t *password,
 		return true;
 
 	if (position == target_length) {
-		password[position] = '\0';
-		if (markov_queue_candidate(worker, password, key))
+		/* A short task can already contain the entire password. */
+		worker->batch_prefix_length = target_length - 1;
+		if (markov_queue_candidate(worker, password,
+					   password[target_length - 1], key, true))
 			return true;
 		if (limited)
 			--*remaining;
@@ -334,6 +351,22 @@ static bool markov_walk(struct markov_worker *worker, uint8_t *password,
 	} else {
 		candidates = model->next[password[position - 1]];
 		candidate_count = model->next_count[password[position - 1]];
+	}
+
+	if (position + 1 == target_length) {
+		/* Queue suffixes without writing and then copying a whole password. */
+		worker->batch_prefix_length = position;
+		for (size_t i = 0; i < candidate_count; ++i) {
+			struct zc_key next_key;
+
+			update_keys(candidates[i], key, &next_key);
+			if (markov_queue_candidate(worker, password, candidates[i],
+						   &next_key, i == 0))
+				return true;
+			if (limited && !--*remaining)
+				break;
+		}
+		return limited && !*remaining;
 	}
 
 	for (size_t i = 0; i < candidate_count; ++i) {

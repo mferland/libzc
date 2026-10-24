@@ -19,6 +19,8 @@
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 #include "dictionary.h"
 
@@ -34,6 +36,21 @@ static struct zc_dictionary_markov_config markov_config(long threads)
 		.threshold = 5,
 		.threads = threads,
 	};
+}
+
+static int train_text(const struct zc_dictionary_markov_config *config,
+		      const char *text)
+{
+	char path[] = "/tmp/yazc-dictionary-training.XXXXXX";
+	int fd = mkstemp(path);
+	int result;
+
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(write(fd, text, strlen(text)), (ssize_t)strlen(text));
+	ck_assert_int_eq(close(fd), 0);
+	result = zc_dictionary_markov_train(ctx, path, config);
+	ck_assert_int_eq(unlink(path), 0);
+	return result;
 }
 
 static void setup()
@@ -261,6 +278,55 @@ START_TEST(test_markov_exhausts_multiple_lengths)
 }
 END_TEST
 
+START_TEST(test_markov_one_character_password)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+
+	config.min_length = 1;
+	config.max_length = 1;
+	config.threshold = _i == 1 ? 1 : 33;
+	ck_assert_int_eq(zc_dictionary_init(ctx,
+		DATADIR "bruteforce_one_char.zip"), 0);
+	/* Exercise both a complete task and the final loop with an empty prefix. */
+	ck_assert_int_eq(train_text(&config, _i == 1 ? "a\n" :
+		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJ\n"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 0);
+	ck_assert_str_eq(pw, "a");
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 1);
+}
+END_TEST
+
+START_TEST(test_markov_batch_spans_prefixes)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+
+	config.threshold = 2;
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	/* The winning candidate belongs to the second prefix in a partial batch. */
+	ck_assert_int_eq(train_text(&config, "noraxi\nnoraxi\nnoradi\n"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 0);
+	ck_assert_str_eq(pw, "noradi");
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 3);
+}
+END_TEST
+
+START_TEST(test_markov_maximum_length_password)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+
+	config.min_length = 16;
+	config.max_length = 16;
+	/* Threshold one creates a complete task; two exercises the final loop. */
+	config.threshold = _i;
+	ck_assert_int_eq(zc_dictionary_init(ctx,
+		DATADIR "bruteforce_max_length.zip"), 0);
+	ck_assert_int_eq(train_text(&config, "abcdefghijklmnop\n"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 0);
+	ck_assert_str_eq(pw, "abcdefghijklmnop");
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 1);
+}
+END_TEST
+
 Suite *dictionary_suite(void)
 {
 	Suite *s;
@@ -288,6 +354,9 @@ Suite *dictionary_suite(void)
 	tcase_add_test(tc_core, test_markov_repeated_cancellation_and_exhaustion);
 	tcase_add_test(tc_core, test_markov_does_not_create_idle_workers);
 	tcase_add_test(tc_core, test_markov_exhausts_multiple_lengths);
+	tcase_add_loop_test(tc_core, test_markov_one_character_password, 1, 3);
+	tcase_add_test(tc_core, test_markov_batch_spans_prefixes);
+	tcase_add_loop_test(tc_core, test_markov_maximum_length_password, 1, 3);
 	suite_add_tcase(s, tc_core);
 
 	return s;
