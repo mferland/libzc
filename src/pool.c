@@ -384,6 +384,7 @@ static void wait_and_join(struct threadpool *p)
 
 void threadpool_submit_start(struct threadpool *p, bool support_cancel)
 {
+	p->support_cancel = support_cancel;
 	if (support_cancel) {
 		int err = pthread_barrier_init(&p->barrier, NULL,
 					       p->nbthreads_default + 1);

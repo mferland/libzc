@@ -17,6 +17,8 @@
  */
 
 #include <check.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -281,6 +283,58 @@ START_TEST(test_wait)
 }
 END_TEST
 
+struct cancel_test {
+	atomic_int started;
+	atomic_int cleaned;
+};
+
+static void count_cancel_cleanup(void *data)
+{
+	struct cancel_test *test = data;
+	atomic_fetch_add(&test->cleaned, 1);
+}
+
+static int do_cancel_work(void *data, struct list_head *list, int id)
+{
+	struct cancel_test *test = data;
+	(void)list;
+	if (id == 0) {
+		while (atomic_load(&test->started) != 2)
+			;
+		return TPECANCELSIBLINGS;
+	}
+	pthread_cleanup_push(count_cancel_cleanup, test);
+	atomic_fetch_add(&test->started, 1);
+	for (;;)
+		;
+	pthread_cleanup_pop(0);
+	return TPEMORE;
+}
+
+START_TEST(test_cancel_siblings_and_reuse)
+{
+	struct threadpool *pool = NULL;
+	struct cancel_test test;
+	struct list_head tasks[3];
+	struct threadpool_ops ops = { .in = &test, .do_work = do_cancel_work };
+
+	atomic_init(&test.started, 0);
+	atomic_init(&test.cleaned, 0);
+	ck_assert_int_eq(threadpool_new(&pool, 3), 0);
+	ck_assert_int_eq(threadpool_set_ops(pool, &ops), 0);
+	threadpool_submit_start(pool, true);
+	for (size_t i = 0; i < 3; ++i)
+		threadpool_submit_work(pool, &tasks[i]);
+	threadpool_submit_wait(pool);
+	ck_assert_int_eq(atomic_load(&test.cleaned), 2);
+
+	/* Switching cancellation off must also reset the pool mode. */
+	threadpool_submit_start(pool, false);
+	threadpool_submit_wait(pool);
+	threadpool_destroy(pool);
+}
+END_TEST
+
 Suite *threadpool_suite()
 {
 	Suite *s = suite_create("threadpool");
@@ -297,6 +351,7 @@ Suite *threadpool_suite()
 	tcase_add_test(tc_core, test_start_submit_wait_equal);
 	tcase_add_test(tc_core, test_start_submit_wait_more);
 	tcase_add_test(tc_core, test_wait);
+	tcase_add_test(tc_core, test_cancel_siblings_and_reuse);
 	suite_add_tcase(s, tc_core);
 
 	return s;
