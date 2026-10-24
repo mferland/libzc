@@ -33,6 +33,7 @@
 #define KEY1           0x23456789
 #define KEY2           0x34567890
 #define ENC_HEADER_LEN 12
+#define ZC_HEADER_BATCH_SIZE 16
 #define HEADER_MAX     5
 #define INFLATE_CHUNK  16384
 #define POW2_16        (1 << 16)
@@ -100,6 +101,10 @@ static inline uint8_t decrypt_byte(uint32_t k)
 }
 
 uint8_t decrypt_header(const uint8_t *buf, struct zc_key *k, uint8_t magic);
+
+/* Return a bit per matching lane; count must not exceed ZC_HEADER_BATCH_SIZE. */
+uint32_t decrypt_header_batch(const struct zc_key *keys,
+			      const struct zc_header *header, size_t count);
 
 bool decrypt_headers(const struct zc_key *k, const struct zc_header *h,
 		     size_t len);

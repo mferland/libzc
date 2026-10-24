@@ -24,6 +24,62 @@
 #include "zc.h"
 #include "zip.h"
 
+static uint32_t header_test_random(uint32_t *state)
+{
+	*state = *state * 1664525u + 1013904223u;
+	return *state;
+}
+
+START_TEST(test_header_batch_matches_scalar)
+{
+	uint32_t state = 1;
+
+	for (size_t trial = 0; trial < 512; ++trial) {
+		struct zc_key keys[ZC_HEADER_BATCH_SIZE];
+		struct zc_header header;
+		size_t count = trial % (ZC_HEADER_BATCH_SIZE + 1);
+		uint32_t expected = 0;
+
+		for (size_t i = 0; i < ENC_HEADER_LEN; ++i)
+			header.buf[i] = header_test_random(&state) >> 24;
+		for (size_t lane = 0; lane < ZC_HEADER_BATCH_SIZE; ++lane) {
+			keys[lane].key0 = header_test_random(&state);
+			keys[lane].key1 = header_test_random(&state);
+			keys[lane].key2 = header_test_random(&state);
+		}
+		header.magic = header_test_random(&state) >> 24;
+		/* Include guaranteed matches in every lane, including partial batches. */
+		if (count && trial % 2) {
+			struct zc_key key = keys[(trial / 2) % count];
+			header.magic = decrypt_header(header.buf, &key, 0);
+		}
+		for (size_t lane = 0; lane < count; ++lane) {
+			struct zc_key key = keys[lane];
+			if (!decrypt_header(header.buf, &key, header.magic))
+				expected |= 1u << lane;
+		}
+		ck_assert_uint_eq(decrypt_header_batch(keys, &header, count), expected);
+	}
+}
+END_TEST
+
+START_TEST(test_header_batch_all_lanes_match)
+{
+	struct zc_key keys[ZC_HEADER_BATCH_SIZE];
+	struct zc_header header = { 0 };
+	struct zc_key key;
+
+	for (size_t lane = 0; lane < ZC_HEADER_BATCH_SIZE; ++lane)
+		set_default_encryption_keys(&keys[lane]);
+	key = keys[0];
+	header.magic = decrypt_header(header.buf, &key, 0);
+	ck_assert_uint_eq(decrypt_header_batch(keys, &header, ZC_HEADER_BATCH_SIZE),
+			  UINT32_MAX >> (32 - ZC_HEADER_BATCH_SIZE));
+	header.magic ^= 1;
+	ck_assert_uint_eq(decrypt_header_batch(keys, &header, ZC_HEADER_BATCH_SIZE), 0);
+}
+END_TEST
+
 START_TEST(test_saturating_add)
 {
 	ck_assert(saturating_add(2, 3) == 5);
@@ -97,6 +153,8 @@ Suite *basic_suite(void)
 	tc_core = tcase_create("Core");
 
 	tcase_add_test(tc_core, test_saturating_add);
+	tcase_add_test(tc_core, test_header_batch_matches_scalar);
+	tcase_add_test(tc_core, test_header_batch_all_lanes_match);
 	tcase_add_test(tc_core, test_saturating_multiply);
 	tcase_add_test(tc_core, test_zc_zip_lifecycle);
 	tcase_add_test(tc_core, test_zc_dictionary_lifecycle);

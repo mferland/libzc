@@ -44,6 +44,9 @@ struct markov_worker {
 	uint64_t passwords_tested;
 	bool found;
 	char password[ZC_PW_MAXLEN + 1];
+	size_t batch_count;
+	struct zc_key batch_keys[ZC_HEADER_BATCH_SIZE];
+	uint8_t batch_passwords[ZC_HEADER_BATCH_SIZE][ZC_PW_MAXLEN + 1];
 };
 
 struct markov_task {
@@ -261,24 +264,48 @@ static uint64_t markov_subtree_size(const struct zc_dictionary *ctx,
 	return size;
 }
 
-static bool markov_test_candidate(struct markov_worker *worker,
+/* Filter the first header in batches, then validate survivors in order. */
+static bool markov_flush_batch(struct markov_worker *worker)
+{
+	struct zc_dictionary *ctx = worker->ctx;
+	size_t count = worker->batch_count;
+	uint32_t survivors = decrypt_header_batch(worker->batch_keys,
+						 &ctx->header[0], count);
+
+	worker->batch_count = 0;
+	for (size_t lane = 0; lane < count; ++lane) {
+		const struct zc_key *key = &worker->batch_keys[lane];
+
+		worker->passwords_tested = saturating_add(worker->passwords_tested, 1);
+		if (!(survivors & (1u << lane)))
+			continue;
+		/* Retain the scalar validator as the authority for filter survivors. */
+		if (!decrypt_headers(key, ctx->header, ctx->header_size) ||
+		    !test_key(ctx, key, worker->plaintext, worker->inflate,
+			      worker->zlib))
+			continue;
+
+		pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, NULL);
+		memcpy(worker->password, worker->batch_passwords[lane],
+		       sizeof(worker->password));
+		worker->found = true;
+		return true;
+	}
+	return false;
+}
+
+static bool markov_queue_candidate(struct markov_worker *worker,
 				  const uint8_t *password,
 				  const struct zc_key *key)
 {
-	struct zc_dictionary *ctx = worker->ctx;
+	size_t lane = worker->batch_count;
 
-	worker->passwords_tested = saturating_add(worker->passwords_tested, 1);
-	if (!decrypt_headers(key, ctx->header, ctx->header_size))
-		return false;
-	if (!test_key(ctx, key, worker->plaintext, worker->inflate,
-		      worker->zlib))
-		return false;
-
-	/* Publish a complete worker-local result before returning to the pool. */
-	pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, NULL);
-	memcpy(worker->password, password, sizeof(worker->password));
-	worker->found = true;
-	return true;
+	worker->batch_keys[lane] = *key;
+	memcpy(worker->batch_passwords[lane], password,
+	       sizeof(worker->batch_passwords[lane]));
+	++worker->batch_count;
+	return worker->batch_count == ZC_HEADER_BATCH_SIZE &&
+	       markov_flush_batch(worker);
 }
 
 static bool markov_walk(struct markov_worker *worker, uint8_t *password,
@@ -294,7 +321,7 @@ static bool markov_walk(struct markov_worker *worker, uint8_t *password,
 
 	if (position == target_length) {
 		password[position] = '\0';
-		if (markov_test_candidate(worker, password, key))
+		if (markov_queue_candidate(worker, password, key))
 			return true;
 		if (limited)
 			--*remaining;
@@ -331,6 +358,9 @@ static int markov_do_work(void *data, struct list_head *list, int id)
 	(void)markov_walk(worker, task->password, &task->key,
 			  task->prefix_length, task->target_length,
 			  task->limited, &remaining);
+	/* Task limits and sparse transitions can leave an incomplete batch. */
+	if (!worker->found && worker->batch_count)
+		(void)markov_flush_batch(worker);
 	return worker->found ? TPECANCELSIBLINGS : TPEMORE;
 }
 

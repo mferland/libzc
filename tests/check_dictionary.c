@@ -210,6 +210,27 @@ START_TEST(test_markov_candidate_limit)
 }
 END_TEST
 
+START_TEST(test_markov_partial_batch_limits)
+{
+	struct zc_dictionary_markov_config config = markov_config(1);
+	const uint64_t limits[] = { 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 9376, 9377, 9378 };
+
+	config.max_candidates_set = true;
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); ++i) {
+		bool found = limits[i] >= 9377;
+		config.max_candidates = limits[i];
+		ck_assert_int_eq(zc_dictionary_markov_train(ctx,
+			DATADIR "markov.txt", &config), 0);
+		ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), found ? 0 : 1);
+		ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx),
+				  found ? 9377 : limits[i]);
+		if (found)
+			ck_assert_str_eq(pw, "noradi");
+	}
+}
+END_TEST
+
 START_TEST(test_markov_does_not_create_idle_workers)
 {
 	struct zc_dictionary_markov_config config = markov_config(4);
@@ -263,6 +284,7 @@ Suite *dictionary_suite(void)
 	tcase_add_test(tc_core, test_markov_accepts_exact_output_buffer);
 	tcase_add_test(tc_core, test_markov_success_multiple_threads);
 	tcase_add_test(tc_core, test_markov_candidate_limit);
+	tcase_add_test(tc_core, test_markov_partial_batch_limits);
 	tcase_add_test(tc_core, test_markov_repeated_cancellation_and_exhaustion);
 	tcase_add_test(tc_core, test_markov_does_not_create_idle_workers);
 	tcase_add_test(tc_core, test_markov_exhausts_multiple_lengths);

@@ -58,6 +58,37 @@ uint8_t decrypt_header(const uint8_t *buf, struct zc_key *k, uint8_t magic)
 	return buf[ENC_HEADER_LEN - 1] ^ decrypt_byte_lookup(k->key2) ^ magic;
 }
 
+/* Interleave independent key chains; the compiler can vectorize across lanes. */
+uint32_t decrypt_header_batch(const struct zc_key *keys,
+			      const struct zc_header *header, size_t count)
+{
+	uint32_t k0[ZC_HEADER_BATCH_SIZE] = { 0 };
+	uint32_t k1[ZC_HEADER_BATCH_SIZE] = { 0 };
+	uint32_t k2[ZC_HEADER_BATCH_SIZE] = { 0 };
+	uint32_t survivors = 0;
+
+	for (size_t lane = 0; lane < count; ++lane) {
+		k0[lane] = keys[lane].key0;
+		k1[lane] = keys[lane].key1;
+		k2[lane] = keys[lane].key2;
+	}
+	for (size_t i = 0; i < ENC_HEADER_LEN - 1; ++i) {
+		for (size_t lane = 0; lane < ZC_HEADER_BATCH_SIZE; ++lane) {
+			uint8_t c = header->buf[i] ^ decrypt_byte(k2[lane]);
+
+			k0[lane] = crc32(k0[lane], c);
+			k1[lane] = (k1[lane] + (k0[lane] & 0xff)) * MULT + 1;
+			k2[lane] = crc32(k2[lane], k1[lane] >> 24);
+		}
+	}
+	for (size_t lane = 0; lane < count; ++lane) {
+		if ((header->buf[ENC_HEADER_LEN - 1] ^ decrypt_byte(k2[lane])) ==
+		    header->magic)
+			survivors |= 1u << lane;
+	}
+	return survivors;
+}
+
 static inline void reset_encryption_keys(const struct zc_key *base,
 					 struct zc_key *k)
 {
