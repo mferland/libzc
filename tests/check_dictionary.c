@@ -173,6 +173,28 @@ START_TEST(test_markov_success_multiple_threads)
 }
 END_TEST
 
+START_TEST(test_markov_repeated_cancellation_and_exhaustion)
+{
+	struct zc_dictionary_markov_config config = markov_config(4);
+
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	for (size_t i = 0; i < 12; ++i) {
+		/* Alternate successful cancellation with exhausting a fixed budget. */
+		config.max_candidates_set = i % 2;
+		config.max_candidates = 9000;
+		ck_assert_int_eq(zc_dictionary_markov_train(ctx,
+			DATADIR "markov.txt", &config), 0);
+		pw[0] = '\0';
+		ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN),
+				 config.max_candidates_set ? 1 : 0);
+		if (config.max_candidates_set)
+			ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 9000);
+		else
+			ck_assert_str_eq(pw, "noradi");
+	}
+}
+END_TEST
+
 START_TEST(test_markov_candidate_limit)
 {
 	struct zc_dictionary_markov_config config = markov_config(4);
@@ -203,6 +225,21 @@ START_TEST(test_markov_does_not_create_idle_workers)
 }
 END_TEST
 
+START_TEST(test_markov_exhausts_multiple_lengths)
+{
+	struct zc_dictionary_markov_config config = markov_config(4);
+
+	config.threshold = 1;
+	config.min_length = 5;
+	config.max_length = 7;
+	ck_assert_int_eq(zc_dictionary_init(ctx, DATADIR "noradi.zip"), 0);
+	ck_assert_int_eq(zc_dictionary_markov_train(ctx, DATADIR "markov.txt",
+						    &config), 0);
+	ck_assert_int_eq(zc_dictionary_markov_start(ctx, pw, LEN), 1);
+	ck_assert_uint_eq(zc_dictionary_passwords_tested(ctx), 3);
+}
+END_TEST
+
 Suite *dictionary_suite(void)
 {
 	Suite *s;
@@ -226,7 +263,9 @@ Suite *dictionary_suite(void)
 	tcase_add_test(tc_core, test_markov_accepts_exact_output_buffer);
 	tcase_add_test(tc_core, test_markov_success_multiple_threads);
 	tcase_add_test(tc_core, test_markov_candidate_limit);
+	tcase_add_test(tc_core, test_markov_repeated_cancellation_and_exhaustion);
 	tcase_add_test(tc_core, test_markov_does_not_create_idle_workers);
+	tcase_add_test(tc_core, test_markov_exhausts_multiple_lengths);
 	suite_add_tcase(s, tc_core);
 
 	return s;

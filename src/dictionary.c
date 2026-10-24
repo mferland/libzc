@@ -18,7 +18,7 @@
 
 #include <errno.h>
 #include <inttypes.h>
-#include <stdatomic.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,10 +39,13 @@ struct markov_worker {
 	unsigned char *inflate;
 	struct zlib_state *zlib;
 	uint64_t passwords_tested;
+	bool found;
+	char password[ZC_PW_MAXLEN + 1];
 };
 
 struct markov_task {
 	struct list_head list;
+	struct list_head owned;
 	struct zc_key key;
 	uint8_t password[ZC_PW_MAXLEN + 1];
 	size_t prefix_length;
@@ -71,7 +74,7 @@ struct zc_dictionary {
 	size_t markov_length_count;
 	size_t markov_threads;
 	uint64_t passwords_tested;
-	atomic_bool markov_found;
+	bool markov_found;
 	char found_password[ZC_PW_MAXLEN + 1];
 	bool markov_trained;
 };
@@ -105,7 +108,6 @@ int zc_dictionary_new(struct zc_dictionary **ctx)
 	*ctx = calloc(1, sizeof(struct zc_dictionary));
 	if (!*ctx)
 		return -1;
-	atomic_init(&(*ctx)->markov_found, false);
 
 	return 0;
 }
@@ -164,8 +166,11 @@ static bool test_key(struct zc_dictionary *ctx, const struct zc_key *base,
 		     struct zlib_state *zlib)
 {
 	int err;
+	int previous_state;
 
 	decrypt(ctx->cipher, plaintext, ctx->cipher_size, base);
+	/* zlib can allocate lazily and must remain consistent for destruction. */
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &previous_state);
 	if (ctx->cipher_is_deflated)
 		err = inflate_buffer(zlib, &plaintext[12],
 				     ctx->cipher_size - 12, inflate,
@@ -174,6 +179,7 @@ static bool test_key(struct zc_dictionary *ctx, const struct zc_key *base,
 		err = test_buffer_crc(&plaintext[12], ctx->cipher_size - 12,
 				      ctx->original_crc);
 
+	pthread_setcancelstate(previous_state, NULL);
 	return err ? false : true;
 }
 
@@ -257,7 +263,6 @@ static bool markov_test_candidate(struct markov_worker *worker,
 				  const struct zc_key *key)
 {
 	struct zc_dictionary *ctx = worker->ctx;
-	bool expected = false;
 
 	worker->passwords_tested = saturating_add(worker->passwords_tested, 1);
 	if (!decrypt_headers(key, ctx->header, ctx->header_size))
@@ -266,11 +271,10 @@ static bool markov_test_candidate(struct markov_worker *worker,
 		      worker->zlib))
 		return false;
 
-	if (atomic_compare_exchange_strong_explicit(
-		    &ctx->markov_found, &expected, true, memory_order_relaxed,
-		    memory_order_relaxed))
-		memcpy(ctx->found_password, password,
-		       sizeof(ctx->found_password));
+	/* Publish a complete worker-local result before returning to the pool. */
+	pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, NULL);
+	memcpy(worker->password, password, sizeof(worker->password));
+	worker->found = true;
 	return true;
 }
 
@@ -286,9 +290,6 @@ static bool markov_walk(struct markov_worker *worker, uint8_t *password,
 		return true;
 
 	if (position == target_length) {
-		if (atomic_load_explicit(&worker->ctx->markov_found,
-					 memory_order_relaxed))
-			return true;
 		password[position] = '\0';
 		if (markov_test_candidate(worker, password, key))
 			return true;
@@ -327,8 +328,7 @@ static int markov_do_work(void *data, struct list_head *list, int id)
 	(void)markov_walk(worker, task->password, &task->key,
 			  task->prefix_length, task->target_length,
 			  task->limited, &remaining);
-	free(task);
-	return TPEMORE;
+	return worker->found ? TPECANCELSIBLINGS : TPEMORE;
 }
 
 static size_t choose_split_depth(const struct zc_dictionary *ctx,
@@ -487,6 +487,7 @@ static int run_markov_length(struct zc_dictionary *ctx, struct threadpool *pool,
 	uint64_t scheduled = 0;
 	size_t split_depth = choose_split_depth(ctx, target_length);
 	LIST_HEAD(tasks);
+	LIST_HEAD(owned);
 
 	set_default_encryption_keys(&key);
 	if (build_markov_tasks(ctx, &tasks, password, &key, 0, split_depth,
@@ -503,14 +504,34 @@ static int run_markov_length(struct zc_dictionary *ctx, struct threadpool *pool,
 		free_markov_tasks(&tasks);
 		return -1;
 	}
-	threadpool_submit_start(pool, false);
+	threadpool_submit_start(pool, true);
 	while (!list_empty(&tasks)) {
 		struct list_head *task = tasks.next;
+		struct markov_task *entry =
+			list_entry(task, struct markov_task, list);
 
+		/* Retain ownership even if a queued or active task is cancelled. */
+		list_add_tail(&entry->owned, &owned);
 		list_del(task);
 		threadpool_submit_work(pool, task);
 	}
 	threadpool_submit_wait(pool);
+	while (!list_empty(&owned)) {
+		struct markov_task *task =
+			list_entry(owned.next, struct markov_task, owned);
+
+		list_del(&task->owned);
+		free(task);
+	}
+	/* All workers have joined: their results can be read without atomics. */
+	for (size_t i = 0; i < ctx->markov_threads; ++i) {
+		if (ctx->markov_workers[i].found) {
+			memcpy(ctx->found_password, ctx->markov_workers[i].password,
+			       sizeof(ctx->found_password));
+			ctx->markov_found = true;
+			break;
+		}
+	}
 	return 0;
 }
 
@@ -588,7 +609,7 @@ int zc_dictionary_markov_start(struct zc_dictionary *ctx, char *pw, size_t len)
 	ctx->passwords_tested = 0;
 	ctx->markov_threads = 0;
 	memset(ctx->found_password, 0, sizeof(ctx->found_password));
-	atomic_store(&ctx->markov_found, false);
+	ctx->markov_found = false;
 
 	worker_count = markov_worker_count(ctx);
 	if (threadpool_new(&pool, (long)worker_count))
@@ -602,11 +623,11 @@ int zc_dictionary_markov_start(struct zc_dictionary *ctx, char *pw, size_t len)
 		if (run_markov_length(ctx, pool, ctx->markov_length_order[i],
 				      limited, &budget))
 			goto out;
-		if (atomic_load(&ctx->markov_found))
+		if (ctx->markov_found)
 			break;
 	}
 
-	result = atomic_load(&ctx->markov_found) ? 0 : 1;
+	result = ctx->markov_found ? 0 : 1;
 	if (!result)
 		memcpy(pw, ctx->found_password,
 		       strlen(ctx->found_password) + 1);
