@@ -33,8 +33,11 @@
 #include "zc.h"
 #include "zip.h"
 
+/* Keep each worker on separate cache lines, including its hot counter. */
+#define MARKOV_WORKER_ALIGNMENT 64
+
 struct markov_worker {
-	struct zc_dictionary *ctx;
+	_Alignas(MARKOV_WORKER_ALIGNMENT) struct zc_dictionary *ctx;
 	unsigned char *plaintext;
 	unsigned char *inflate;
 	struct zlib_state *zlib;
@@ -455,9 +458,13 @@ static void free_markov_workers(struct zc_dictionary *ctx)
 static int allocate_markov_workers(struct zc_dictionary *ctx, size_t count)
 {
 	ctx->markov_threads = count;
-	ctx->markov_workers = calloc(count, sizeof(*ctx->markov_workers));
+	if (count > SIZE_MAX / sizeof(*ctx->markov_workers))
+		return -1;
+	ctx->markov_workers = aligned_alloc(MARKOV_WORKER_ALIGNMENT,
+		count * sizeof(*ctx->markov_workers));
 	if (!ctx->markov_workers)
 		return -1;
+	memset(ctx->markov_workers, 0, count * sizeof(*ctx->markov_workers));
 
 	for (size_t i = 0; i < count; ++i) {
 		struct markov_worker *worker = &ctx->markov_workers[i];
