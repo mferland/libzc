@@ -1070,10 +1070,8 @@ void zc_zip_destroy(struct zc_zip *zip)
 {
 	if (!zip)
 		return;
-	if (zip->stream) {
-		clear_info_list(zip);
-		fclose(zip->stream);
-	}
+	if (zc_zip_isopened(zip))
+		zc_zip_close(zip);
 	dbg("zip %p released\n", zip);
 	free(zip->filename);
 	free(zip);
@@ -1135,15 +1133,11 @@ int zc_zip_open(struct zc_zip *zip)
 
 	if (fill_info_list_central_directory(zip)) {
 		err("failure while reading headers.\n");
-		goto err;
+		zc_zip_close(zip);
+		return -1;
 	}
 
 	return 0;
-
-err:
-	fclose(zip->stream);
-	zip->stream = NULL;
-	return -1;
 }
 
 int zc_zip_close(struct zc_zip *zip)
@@ -1153,14 +1147,14 @@ int zc_zip_close(struct zc_zip *zip)
 
 	clear_info_list(zip);
 
-	if (fclose(zip->stream)) {
+	FILE *stream = zip->stream;
+	zip->stream = NULL;
+	if (fclose(stream)) {
 		err("fclose() failed: %s.\n", strerror(errno));
 		return -1;
 	}
 
 	dbg("zip %p closed\n", zip);
-
-	zip->stream = NULL;
 
 	return 0;
 }
