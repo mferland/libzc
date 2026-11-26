@@ -47,6 +47,11 @@
 #define EOCD64_LOC_SIG     0x07064b50 /* PK\6\7 */
 #define EOCD_SIG_STR       "PK\5\6"
 #define EXTRA_TAG_ZIP64    0x0001
+#define EXTRA_FIELD_HEADER_LEN 4
+#define EXTRA_FIELD_SIZE_OFFSET 2
+#define ZIP64_EXTRA_FILE_SIZE_LEN 8
+#define ZIP64_EXTRA_LOCAL_HEADER_OFFSET_LEN 8
+#define ZIP64_EXTRA_DISK_START_NUMBER_LEN 4
 
 #define LOCAL_LEN          30   /* Local header length */
 #define EOCD_LEN           22 	/* End of central directory length */
@@ -499,8 +504,6 @@ static void parse_eocd64(const uint8_t *from, struct zc_eocd64 *eocd64)
       Local Header for the original file size will be zero.
 */
 struct zc_extra_zip64_ext {
-	uint16_t tag;
-	uint16_t size;
 	uint64_t uncomp_size;
 	uint64_t comp_size;
 	uint64_t local_offset;
@@ -686,6 +689,58 @@ static int find_cd_offset_from_eocd(struct zc_zip *zip,
 	return 0;
 }
 
+static int parse_zip64_extra(const struct zc_cdheader *header,
+			     struct zc_extra_zip64_ext *extra)
+{
+	const bool has_uncomp_size = header->uncomp_size == UINT32_MAX;
+	const bool has_comp_size = header->comp_size == UINT32_MAX;
+	const bool has_local_offset = header->loc_header_offt == UINT32_MAX;
+	const bool has_disk_num = header->disk_num_start == UINT16_MAX;
+	const size_t required = (has_uncomp_size + has_comp_size) * ZIP64_EXTRA_FILE_SIZE_LEN
+				+ has_local_offset * ZIP64_EXTRA_LOCAL_HEADER_OFFSET_LEN
+				+ has_disk_num * ZIP64_EXTRA_DISK_START_NUMBER_LEN;
+	const uint8_t *field = header->extra;
+	size_t remaining = header->extra_length;
+
+	while (remaining >= EXTRA_FIELD_HEADER_LEN) {
+		uint16_t tag = get_le16_at(field, 0);
+		size_t length = get_le16_at(field, EXTRA_FIELD_SIZE_OFFSET);
+
+		field += EXTRA_FIELD_HEADER_LEN;
+		remaining -= EXTRA_FIELD_HEADER_LEN;
+		if (length > remaining)
+			return -1;
+		if (tag != EXTRA_TAG_ZIP64) {
+			field += length;
+			remaining -= length;
+			continue;
+		}
+
+		if (length < required)
+			return -1;
+
+		/* ZIP64 stores only the fields marked by central-directory sentinels. */
+		size_t offset = 0;
+		if (has_uncomp_size) {
+			extra->uncomp_size = get_le64_at(field, offset);
+			offset += ZIP64_EXTRA_FILE_SIZE_LEN;
+		}
+		if (has_comp_size) {
+			extra->comp_size = get_le64_at(field, offset);
+			offset += ZIP64_EXTRA_FILE_SIZE_LEN;
+		}
+		if (has_local_offset) {
+			extra->local_offset = get_le64_at(field, offset);
+			offset += ZIP64_EXTRA_LOCAL_HEADER_OFFSET_LEN;
+		}
+		if (has_disk_num)
+			extra->disk_num = get_le32_at(field, offset);
+		return 0;
+	}
+
+	return -1;
+}
+
 static int read_single_entry_at(struct zc_zip *zip, off_t cd_offset,
 				struct zc_cdheader *header,
 				struct zc_extra_zip64_ext *extra,
@@ -779,79 +834,9 @@ static int read_single_entry_at(struct zc_zip *zip, off_t cd_offset,
 			goto err;
 	}
 
-	if (is_zip64(header)) {
-		/* Zip64 Extended Information Extra Field */
-		int header_id_index = 0;
-
-		if (!header->extra)
-			goto err;
-
-		while (1) {
-			extra->tag = get_le16_at(header->extra, header_id_index);
-			extra->size = get_le16_at(header->extra, header_id_index + 2);
-
-			dbg("Reading extra tag: 0x%x, size: %d\n", extra->tag, extra->size);
-
-			if (extra->tag != EXTRA_TAG_ZIP64) {
-				int next_index = header_id_index + extra->size + 4; /* 4 ==> tag + size */
-
-				/* skip this extra field */
-				if (next_index + 4 > header->extra_length)
-					/* nothing more to read from extra field */
-					break;
-				header_id_index = next_index;
-				continue;
-			}
-			/* found it ! */
-			break;
-		}
-
-		/* zip64 extra field is always >= 8 bytes */
-		if (extra->size < 8) {
-			err("extra field is %d bytes, expected >= 8\n", extra->size);
-			goto err;
-		}
-
-		/*
-		 * Make sure we do not read past the end of the extra
-		 * buffer.
-		 */
-		if (header_id_index + extra->size - 1 > header->extra_length)
-			goto err;
-
-		/* align on first member of the extra field */
-		header_id_index += 4;
-
-		/* Original uncompressed file size */
-		if (header->uncomp_size == UINT32_MAX) {
-			extra->uncomp_size = get_le64_at(header->extra, header_id_index);
-			header_id_index += 8;
-			dbg("\t\tzip64 extra field: uncompressed file size: %"PRIu64"\n",
-			    extra->uncomp_size);
-		}
-
-		/* Size of compressed data */
-		if (header->comp_size == UINT32_MAX) {
-			extra->comp_size = get_le64_at(header->extra, header_id_index);
-			header_id_index += 8;
-			dbg("\t\tzip64 extra field: compressed file size: %"PRIu64"\n",
-			    extra->comp_size);
-		}
-
-		/* Offset of local header record */
-		if (header->loc_header_offt == UINT32_MAX) {
-			extra->local_offset = get_le64_at(header->extra, header_id_index);
-			header_id_index += 8;
-			dbg("\t\tzip64 extra field: local header offset: 0x%016jx\n",
-			    extra->local_offset);
-		}
-
-		/* Number of the disk on which this file starts */
-		if (header->disk_num_start == UINT16_MAX) {
-			extra->disk_num = get_le32_at(header->extra, header_id_index); /* last field */
-			dbg("\t\tzip64 extra field: local header offset: %d\n",
-			    extra->disk_num);
-		}
+	if (is_zip64(header) && parse_zip64_extra(header, extra)) {
+		err("missing or invalid ZIP64 extra field for %s\n", header->filename);
+		goto err;
 	}
 
 	*next = ftello(zip->stream);

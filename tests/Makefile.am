@@ -44,6 +44,7 @@ EXTRA_DIST = noradi.zip \
 	test_non_encrypted.zip \
 	test.zip \
 	test_zyx.zip \
+	zip64-extra.zip \
 	dict.txt \
 	markov.txt \
 	cli \
