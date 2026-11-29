@@ -51,6 +51,17 @@ fi
 "$YAZC" info "$test_srcdir/noradi.zip" >"$tmpdir/info.out" 2>"$tmpdir/info.err"
 grep -q "^INDEX NAME" "$tmpdir/info.out"
 
+"$YAZC" info "$test_srcdir/test_non_encrypted.zip" >"$tmpdir/info-alignment.out"
+{
+	printf '%s%-24s\n' 'INDEX NAME        OFFSETS       SIZE  CSIZE ' 'ENCRYPTED HEADER'
+	cat <<'EOF'
+    0 config.h    -1 66   1006  2898  940   000000000000000000000000
+    1 config.h.in -1 1075 1929  2647  854   000000000000000000000000
+    2 config.log  -1 1997 10537 31002 8540  000000000000000000000000
+EOF
+} >"$tmpdir/info-alignment.expected"
+diff -u "$tmpdir/info-alignment.expected" "$tmpdir/info-alignment.out"
+
 "$YAZC" dictionary -d "$test_srcdir/dict.txt" "$test_srcdir/noradi.zip" \
 	>"$tmpdir/dictionary.out" 2>"$tmpdir/dictionary.err"
 grep -q "Password is: noradi" "$tmpdir/dictionary.out"
