@@ -158,3 +158,69 @@ jobs:
       - name: make distcheck
         run: |
           make distcheck
+
+      - name: Verify installed CLI version
+        run: |
+          version=$(./configure --version | sed -n '1s/^yazc configure //p')
+          test -n "$version"
+          tar -xf "yazc-$version.tar.gz"
+          cd "yazc-$version"
+          ./configure --prefix="$RUNNER_TEMP/yazc"
+          make -j2
+          make install
+          "$RUNNER_TEMP/yazc/bin/yazc" --version > "$RUNNER_TEMP/linux-version" 2>&1
+          grep -Fx "yazc $version" "$RUNNER_TEMP/linux-version"
+
+      - name: Upload tested source tarball
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: yazc-source
+          path: yazc-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  cpu-only:
+    name: CPU-only suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: sudo ./scripts/install-deps.sh
+
+      - name: Build and test without Vulkan
+        run: |
+          ./autogen.sh
+          ./configure --disable-vulkan
+          make -j2 check
+
+  vulkan:
+    name: Vulkan compute smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install dependencies and Mesa software Vulkan driver
+        run: |
+          sudo ./scripts/install-deps.sh
+          sudo apt install -y libvulkan-dev mesa-vulkan-drivers
+
+      - name: Build and run the Vulkan CLI test
+        run: |
+          ./autogen.sh
+          ./configure --enable-vulkan
+          make -j2
+          export YAZC="$PWD/src/yazc"
+          export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          "$YAZC" vulkan --list-devices
+          ./tests/vulkan-cli

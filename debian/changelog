@@ -1,3 +1,11 @@
+yazc (1.0.0-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Add Markov password generation, Vulkan compute support, and ZIP64
+    support.
+
+ -- Marc Ferland <marc.ferland@gmail.com>  Sun, 29 Nov 2026 18:39:13 -0500
+
 yazc (0.4.4-1) unstable; urgency=low
 
   * Consolidate the project into the single yazc executable.

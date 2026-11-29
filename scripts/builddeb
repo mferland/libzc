@@ -5,7 +5,13 @@ set -e
 
 D="build-deb"
 PN="yazc"
-PV="0.4.4"
+REV=$(git rev-parse --verify HEAD)
+PV=$(git show "${REV}:configure.ac" |
+    sed -n 's/^AC_INIT(\[yazc\],\[\([0-9][0-9.]*\)\].*/\1/p')
+if [ -z "${PV}" ]; then
+    echo >&2 "Could not read the yazc version from ${REV}:configure.ac"
+    exit 1
+fi
 PF="${PN}-${PV}"
 PE="orig.tar.gz"
 A="${PN}_${PV}.${PE}"
@@ -18,7 +24,7 @@ else
 fi
 
 echo "Generating archive..."
-if ! git archive --format=tar.gz --prefix=${PF}/ HEAD > ${D}/${A}; then
+if ! git archive --format=tar.gz --prefix=${PF}/ "${REV}" > ${D}/${A}; then
     echo >&2 "error generating archive"
     exit 1
 fi
@@ -27,7 +33,6 @@ echo "Expanding archive..."
 cd ${D}
 tar xvf ${A}
 cd ${PF}
-cp -ra ../../debian .
 
 echo "Creating debian package..."
 debuild
