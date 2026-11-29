@@ -103,6 +103,8 @@ static inline uint8_t decrypt_byte(uint32_t k)
 uint8_t decrypt_header(const uint8_t *buf, struct zc_key *k, uint8_t magic);
 
 /* Return a bit per matching lane; count must not exceed ZC_HEADER_BATCH_SIZE. */
+uint32_t decrypt_header_batch_portable(const struct zc_key *keys,
+				       const struct zc_header *header, size_t count);
 uint32_t decrypt_header_batch(const struct zc_key *keys,
 			      const struct zc_header *header, size_t count);
 

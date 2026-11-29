@@ -20,6 +20,13 @@
 #include "decrypt_byte.h"
 #include "zc.h"
 
+#if (defined(__GNUC__) || defined(__clang__)) && \
+	(defined(__i386__) || defined(__x86_64__))
+#include <immintrin.h>
+#define ZC_HAVE_RUNTIME_AVX2 1
+#define ZC_TARGET_AVX2 __attribute__((target("avx2")))
+#endif
+
 uint64_t saturating_add(uint64_t first, uint64_t second)
 {
 	if (UINT64_MAX - first < second)
@@ -59,7 +66,7 @@ uint8_t decrypt_header(const uint8_t *buf, struct zc_key *k, uint8_t magic)
 }
 
 /* Interleave independent key chains; the compiler can vectorize across lanes. */
-uint32_t decrypt_header_batch(const struct zc_key *keys,
+uint32_t decrypt_header_batch_portable(const struct zc_key *keys,
 			      const struct zc_header *header, size_t count)
 {
 	uint32_t k0[ZC_HEADER_BATCH_SIZE] = { 0 };
@@ -87,6 +94,141 @@ uint32_t decrypt_header_batch(const struct zc_key *keys,
 			survivors |= 1u << lane;
 	}
 	return survivors;
+}
+
+#ifdef ZC_HAVE_RUNTIME_AVX2
+_Static_assert(ZC_HEADER_BATCH_SIZE == 16, "AVX2 filter requires 16 candidates");
+
+static ZC_TARGET_AVX2 __m256i decrypt_byte_avx2(__m256i key)
+{
+	/*
+	 * Apply decrypt_byte() to eight key2 values independently:
+	 *     t = key2 | 2; keystream_byte = ((t * (t ^ 1)) >> 8) & 255.
+	 * mullo keeps the low 32 product bits, matching unsigned scalar arithmetic.
+	 */
+	__m256i t = _mm256_or_si256(key, _mm256_set1_epi32(2));
+	__m256i product = _mm256_mullo_epi32(t,
+		_mm256_xor_si256(t, _mm256_set1_epi32(1)));
+
+	return _mm256_and_si256(_mm256_srli_epi32(product, 8),
+			       _mm256_set1_epi32(0xff));
+}
+
+static ZC_TARGET_AVX2 __m256i crc32_avx2(__m256i key, __m256i byte)
+{
+	/*
+	 * Each 32-bit lane holds one raw IEEE CRC state and one input byte.
+	 * Match crc32(): next = (key >> 8) ^ T[(key ^ byte) & 255], without
+	 * adding checksum initialization or final inversion to the ZIP key state.
+	 */
+	__m256i index = _mm256_and_si256(_mm256_xor_si256(key, byte),
+					_mm256_set1_epi32(0xff));
+	/*
+	 * T is linear over XOR. Split its 8-bit index into 3 + 3 + 2 bits:
+	 *     T[i] = T[i & 7] ^ T[((i >> 3) & 7) << 3] ^ T[(i >> 6) << 6].
+	 * These contributions fit in three eight-entry YMM tables. VPERMD can
+	 * look them up in registers, avoiding a gather from the 256-entry table.
+	 * The constants below come from T so the polynomial stays the same.
+	 */
+	const __m256i low = _mm256_setr_epi32(
+		crc_32_tab[0], crc_32_tab[1], crc_32_tab[2], crc_32_tab[3],
+		crc_32_tab[4], crc_32_tab[5], crc_32_tab[6], crc_32_tab[7]);
+	const __m256i middle = _mm256_setr_epi32(
+		crc_32_tab[0], crc_32_tab[8], crc_32_tab[16], crc_32_tab[24],
+		crc_32_tab[32], crc_32_tab[40], crc_32_tab[48], crc_32_tab[56]);
+	/* The high two bits need only four entries; repeat them to fill a YMM. */
+	const __m256i high = _mm256_setr_epi32(
+		crc_32_tab[0], crc_32_tab[64], crc_32_tab[128], crc_32_tab[192],
+		crc_32_tab[0], crc_32_tab[64], crc_32_tab[128], crc_32_tab[192]);
+	/* VPERMD uses only the low three index bits, so no extra & 7 is needed. */
+	__m256i a = _mm256_permutevar8x32_epi32(low, index);
+	__m256i b = _mm256_permutevar8x32_epi32(middle,
+		_mm256_srli_epi32(index, 3));
+	__m256i c = _mm256_permutevar8x32_epi32(high,
+		_mm256_srli_epi32(index, 6));
+	__m256i table = _mm256_xor_si256(_mm256_xor_si256(a, b), c);
+
+	return _mm256_xor_si256(table, _mm256_srli_epi32(key, 8));
+}
+
+/*
+ * Filter the first ZIP header for a full batch of sixteen candidates.
+ * a0/a1/a2 hold keys 0/1/2 for candidates 0..7; b0/b1/b2 hold candidates
+ * 8..15. Corresponding lanes stay together throughout all key updates.
+ * Interleaving the two groups exposes independent work between key chains.
+ */
+static ZC_TARGET_AVX2 uint32_t
+decrypt_header_batch_avx2(const struct zc_key *keys,
+			   const struct zc_header *header)
+{
+	uint32_t k0[ZC_HEADER_BATCH_SIZE];
+	uint32_t k1[ZC_HEADER_BATCH_SIZE];
+	uint32_t k2[ZC_HEADER_BATCH_SIZE];
+	const __m256i mask = _mm256_set1_epi32(0xff);
+	const __m256i mult = _mm256_set1_epi32(MULT);
+	const __m256i one = _mm256_set1_epi32(1);
+
+	/* Convert candidate key structs into separate arrays for vector loads. */
+	for (size_t lane = 0; lane < ZC_HEADER_BATCH_SIZE; ++lane) {
+		k0[lane] = keys[lane].key0;
+		k1[lane] = keys[lane].key1;
+		k2[lane] = keys[lane].key2;
+	}
+	__m256i a0 = _mm256_loadu_si256((const __m256i *)k0);
+	__m256i a1 = _mm256_loadu_si256((const __m256i *)k1);
+	__m256i a2 = _mm256_loadu_si256((const __m256i *)k2);
+	__m256i b0 = _mm256_loadu_si256((const __m256i *)(k0 + 8));
+	__m256i b1 = _mm256_loadu_si256((const __m256i *)(k1 + 8));
+	__m256i b2 = _mm256_loadu_si256((const __m256i *)(k2 + 8));
+
+	/* Advance the keys through header bytes 0..10; byte 11 is the check byte. */
+	for (size_t i = 0; i < ENC_HEADER_LEN - 1; ++i) {
+		__m256i byte = _mm256_set1_epi32(header->buf[i]);
+		__m256i ca = _mm256_xor_si256(byte, decrypt_byte_avx2(a2));
+		__m256i cb = _mm256_xor_si256(byte, decrypt_byte_avx2(b2));
+
+		/* Decrypt this header byte, then apply update_keys() in dependency order:
+		 * key0 = CRC(key0, plaintext byte)
+		 * key1 = (key1 + low_byte(new key0)) * MULT + 1
+		 * key2 = CRC(key2, high_byte(new key1)).
+		 */
+		a0 = crc32_avx2(a0, ca);
+		b0 = crc32_avx2(b0, cb);
+		a1 = _mm256_add_epi32(_mm256_mullo_epi32(
+			_mm256_add_epi32(a1, _mm256_and_si256(a0, mask)), mult), one);
+		b1 = _mm256_add_epi32(_mm256_mullo_epi32(
+			_mm256_add_epi32(b1, _mm256_and_si256(b0, mask)), mult), one);
+		a2 = crc32_avx2(a2, _mm256_srli_epi32(a1, 24));
+		b2 = crc32_avx2(b2, _mm256_srli_epi32(b1, 24));
+	}
+	/* cipher ^ keystream == magic iff keystream == cipher ^ magic.
+	 * No further key update is needed after this final comparison.
+	 */
+	__m256i expected = _mm256_set1_epi32(
+		header->buf[ENC_HEADER_LEN - 1] ^ header->magic);
+	__m256i match_a = _mm256_cmpeq_epi32(decrypt_byte_avx2(a2), expected);
+	__m256i match_b = _mm256_cmpeq_epi32(decrypt_byte_avx2(b2), expected);
+
+	/* Equality produces all-one or all-zero lanes. Extract each lane's sign
+	 * bit without a floating-point conversion, then join candidates 0..15.
+	 * These bits identify header survivors; callers still validate payloads.
+	 */
+	return (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(match_a)) |
+	       (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(match_b)) << 8;
+}
+#endif
+
+uint32_t decrypt_header_batch(const struct zc_key *keys,
+			      const struct zc_header *header, size_t count)
+{
+#ifdef ZC_HAVE_RUNTIME_AVX2
+	/* The vector routine reads all sixteen keys. Keep short batches on the
+	 * portable path and check CPU support before entering AVX2-targeted code.
+	 */
+	if (count == ZC_HEADER_BATCH_SIZE && __builtin_cpu_supports("avx2"))
+		return decrypt_header_batch_avx2(keys, header);
+#endif
+	return decrypt_header_batch_portable(keys, header, count);
 }
 
 static inline void reset_encryption_keys(const struct zc_key *base,

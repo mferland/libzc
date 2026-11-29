@@ -30,6 +30,16 @@ static uint32_t header_test_random(uint32_t *state)
 	return *state;
 }
 
+START_TEST(test_crc_table_decomposition)
+{
+	/* Verify the linear decomposition independently for every byte index. */
+	for (size_t i = 0; i < 256; ++i)
+		ck_assert_uint_eq(crc_32_tab[i],
+			crc_32_tab[i & 7] ^ crc_32_tab[((i >> 3) & 7) << 3] ^
+			crc_32_tab[(i >> 6) << 6]);
+}
+END_TEST
+
 START_TEST(test_header_batch_matches_scalar)
 {
 	uint32_t state = 1;
@@ -37,7 +47,8 @@ START_TEST(test_header_batch_matches_scalar)
 	for (size_t trial = 0; trial < 512; ++trial) {
 		struct zc_key keys[ZC_HEADER_BATCH_SIZE];
 		struct zc_header header;
-		size_t count = trial % (ZC_HEADER_BATCH_SIZE + 1);
+		size_t count = trial < 256 ? ZC_HEADER_BATCH_SIZE :
+			trial % (ZC_HEADER_BATCH_SIZE + 1);
 		uint32_t expected = 0;
 
 		for (size_t i = 0; i < ENC_HEADER_LEN; ++i)
@@ -59,6 +70,8 @@ START_TEST(test_header_batch_matches_scalar)
 				expected |= 1u << lane;
 		}
 		ck_assert_uint_eq(decrypt_header_batch(keys, &header, count), expected);
+		ck_assert_uint_eq(decrypt_header_batch_portable(keys, &header, count),
+				  expected);
 	}
 }
 END_TEST
@@ -154,6 +167,7 @@ Suite *basic_suite(void)
 
 	tcase_add_test(tc_core, test_saturating_add);
 	tcase_add_test(tc_core, test_header_batch_matches_scalar);
+	tcase_add_test(tc_core, test_crc_table_decomposition);
 	tcase_add_test(tc_core, test_header_batch_all_lanes_match);
 	tcase_add_test(tc_core, test_saturating_multiply);
 	tcase_add_test(tc_core, test_zc_zip_lifecycle);
