@@ -221,6 +221,8 @@ jobs:
           ./configure --enable-vulkan
           make -j2
           export YAZC="$PWD/src/yazc"
-          export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          VK_DRIVER_FILES=$(dpkg -L mesa-vulkan-drivers | grep '/lvp_icd[^/]*[.]json$')
+          test -f "$VK_DRIVER_FILES"
+          export VK_DRIVER_FILES
           "$YAZC" vulkan --list-devices
           ./tests/vulkan-cli

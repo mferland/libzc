@@ -29,10 +29,14 @@ if ! git archive --format=tar.gz --prefix=${PF}/ "${REV}" > ${D}/${A}; then
     exit 1
 fi
 
+# The upstream archive excludes Debian packaging via .gitattributes.
+git archive --format=tar --prefix=debian/ "${REV}:debian" > "${D}/debian.tar"
+
 echo "Expanding archive..."
-cd ${D}
-tar xvf ${A}
-cd ${PF}
+cd "${D}"
+tar xvf "${A}"
+tar xf debian.tar -C "${PF}"
+cd "${PF}"
 
 echo "Creating debian package..."
 debuild
