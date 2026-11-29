@@ -847,12 +847,76 @@ err:
 	return -1;
 }
 
+static int read_entry_data_offsets(struct zc_zip *zip, struct zc_zip_info *info)
+{
+	uint8_t buf[LOCAL_HEADER_LEN];
+	struct zc_local_header loc;
+
+	dbg("Reading local file header at: 0x%016jx\n", info->local_offset);
+
+	int ret = zfseeko(zip, info->local_offset, SEEK_SET);
+	if (ret)
+		return -1;
+
+	size_t len = zfread(zip, buf, LOCAL_HEADER_LEN, 1);
+	if (len != 1)
+		return -1;
+
+	parse_local_header(buf, &loc);
+
+	dbg("\tsig: 0x%08x, version_needed: %d, gen_bit_flag: 0x%04x, comp_method: %d,\n",
+	    loc.sig, loc.version_needed, loc.gen_bit_flag, loc.comp_method);
+	dbg("\tlast_mod_time: %d, last_mod_date: %d, crc32: 0x%08x, comp_size: %"PRIu32",\n",
+	    loc.last_mod_time, loc.last_mod_date, loc.crc32, loc.comp_size);
+	dbg("\tuncomp_size: %"PRIu32", filename_length: %d, extra_length: %d\n",
+	    loc.uncomp_size, loc.filename_length, loc.extra_length);
+
+	if (loc.sig != LOCAL_SIG)
+		return -1;
+
+	/* skip filename */
+	ret = zfseeko(zip, loc.filename_length, SEEK_CUR);
+	if (ret)
+		return -1;
+
+	/* skip extra field */
+	ret = zfseeko(zip, loc.extra_length, SEEK_CUR);
+	if (ret)
+		return -1;
+
+	uint64_t comp_size = zc_zip_info_compressed_size(info);
+
+	if (is_encrypted(info->header.gen_bit_flag)) {
+		info->encrypt_header.magic = check_byte(&info->header);
+		info->header_offset = ftello(zip->stream);
+		info->begin_offset = info->header_offset + ENC_HEADER_LEN;
+		info->end_offset = info->header_offset + comp_size;
+		len = zfread(zip, info->encrypt_header.buf, ENC_HEADER_LEN, 1);
+		if (len != 1)
+			return -1;
+	} else {
+		info->encrypt_header.magic = 0;
+		info->header_offset = -1;
+		info->begin_offset = ftello(zip->stream);
+		info->end_offset = info->begin_offset + comp_size;
+	}
+
+	dbg("\tencrypt_header: %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x, magic: 0x%02x\n",
+	    info->encrypt_header.buf[0], info->encrypt_header.buf[1],
+	    info->encrypt_header.buf[2], info->encrypt_header.buf[3],
+	    info->encrypt_header.buf[4], info->encrypt_header.buf[5],
+	    info->encrypt_header.buf[6], info->encrypt_header.buf[7],
+	    info->encrypt_header.buf[8], info->encrypt_header.buf[9],
+	    info->encrypt_header.buf[10], info->encrypt_header.buf[11],
+	    info->encrypt_header.magic);
+
+	return 0;
+}
+
 static int read_all_entries_at(struct zc_zip *zip, off_t cd_offset,
 			       uint64_t nbentries)
 {
 	struct zc_zip_info *info;
-	struct zc_local_header loc;
-	size_t len;
 	int ret;
 
 	for (uint64_t i = 0; i < nbentries; ++i) {
@@ -878,71 +942,9 @@ static int read_all_entries_at(struct zc_zip *zip, off_t cd_offset,
 		list_add_tail(&info->list, &zip->info_head);
 	}
 
-	/* fill out data offsets */
 	list_for_each_entry(info, &zip->info_head, list) {
-		uint8_t buf[LOCAL_HEADER_LEN];
-
-		dbg("Reading local file header at: 0x%016jx\n", info->local_offset);
-
-		ret = zfseeko(zip, info->local_offset, SEEK_SET);
-		if (ret)
+		if (read_entry_data_offsets(zip, info))
 			goto err;
-
-		len = zfread(zip, buf, LOCAL_HEADER_LEN, 1);
-		if (len != 1)
-			goto err;
-
-		parse_local_header(buf, &loc);
-
-		dbg("\tsig: 0x%08x, version_needed: %d, gen_bit_flag: 0x%04x, comp_method: %d,\n",
-		    loc.sig, loc.version_needed, loc.gen_bit_flag, loc.comp_method);
-		dbg("\tlast_mod_time: %d, last_mod_date: %d, crc32: 0x%08x, comp_size: %"PRIu32",\n",
-		    loc.last_mod_time, loc.last_mod_date, loc.crc32, loc.comp_size);
-		dbg("\tuncomp_size: %"PRIu32", filename_length: %d, extra_length: %d\n",
-		    loc.uncomp_size, loc.filename_length, loc.extra_length);
-
-		if (loc.sig != LOCAL_SIG)
-			goto err;
-
-		/* skip filename */
-		ret = zfseeko(zip, loc.filename_length, SEEK_CUR);
-		if (ret)
-			goto err;
-
-		/* skip extra field */
-		ret = zfseeko(zip, loc.extra_length, SEEK_CUR);
-		if (ret)
-			goto err;
-
-		uint64_t comp_size;
-		if (info->header.comp_size == UINT32_MAX)
-			comp_size = info->extra.comp_size;
-		else
-			comp_size = info->header.comp_size;
-
-		if (is_encrypted(info->header.gen_bit_flag)) {
-			info->encrypt_header.magic = check_byte(&info->header);
-			info->header_offset = ftello(zip->stream);
-			info->begin_offset = info->header_offset + ENC_HEADER_LEN;
-			info->end_offset = info->header_offset + comp_size;
-			len = zfread(zip, info->encrypt_header.buf, ENC_HEADER_LEN, 1);
-			if (len != 1)
-				goto err;
-		} else {
-			info->encrypt_header.magic = 0;
-			info->header_offset = -1;
-			info->begin_offset = ftello(zip->stream);
-			info->end_offset = info->begin_offset + comp_size;
-		}
-
-		dbg("\tencrypt_header: %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x, magic: 0x%02x\n",
-		    info->encrypt_header.buf[0], info->encrypt_header.buf[1],
-		    info->encrypt_header.buf[2], info->encrypt_header.buf[3],
-		    info->encrypt_header.buf[4], info->encrypt_header.buf[5],
-		    info->encrypt_header.buf[6], info->encrypt_header.buf[7],
-		    info->encrypt_header.buf[8], info->encrypt_header.buf[9],
-		    info->encrypt_header.buf[10], info->encrypt_header.buf[11],
-		    info->encrypt_header.magic);
 	}
 
 	return 0;
