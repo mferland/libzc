@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "bruteforce.h"
+#include "compat.h"
 #include "dictionary.h"
 #include "inflate.h"
 #include "list.h"
@@ -514,7 +515,7 @@ static void free_markov_workers(struct zc_dictionary *ctx)
 		if (worker->zlib)
 			inflate_destroy(worker->zlib);
 	}
-	free(ctx->markov_workers);
+	zc_aligned_free(ctx->markov_workers);
 	ctx->markov_workers = NULL;
 }
 
@@ -523,7 +524,7 @@ static int allocate_markov_workers(struct zc_dictionary *ctx, size_t count)
 	ctx->markov_threads = count;
 	if (count > SIZE_MAX / sizeof(*ctx->markov_workers))
 		return -1;
-	ctx->markov_workers = aligned_alloc(MARKOV_WORKER_ALIGNMENT,
+	ctx->markov_workers = zc_aligned_alloc(MARKOV_WORKER_ALIGNMENT,
 		count * sizeof(*ctx->markov_workers));
 	if (!ctx->markov_workers)
 		return -1;
