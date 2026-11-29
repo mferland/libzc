@@ -213,11 +213,6 @@ static bool try_decrypt(const struct zc_bruteforce *ctx,
 	return decrypt_headers(base, ctx->header, ctx->header_size);
 }
 
-static uint64_t saturating_add(uint64_t first, uint64_t second)
-{
-	return UINT64_MAX - first < second ? UINT64_MAX : first + second;
-}
-
 static void do_work_recurse(struct worker *w, size_t level, size_t level_count,
 			    char *pw, struct zc_key *cache, struct entry *limit)
 {

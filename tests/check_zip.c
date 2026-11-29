@@ -18,6 +18,7 @@
 
 #include <check.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 /* ZIP engine */
 #include "zip.h"
@@ -83,6 +84,89 @@ START_TEST(test_zc_zip_close_opened)
 	zc_zip_open(zip);
 	ck_assert_msg(zc_zip_close(zip) == 0,
 		      "Closing existing ZIP failed.");
+}
+END_TEST
+
+static int open_zip_with_extra(const uint8_t *extra, size_t extra_len)
+{
+	/* One empty stored file whose two sizes use ZIP64 sentinels. */
+	enum {
+		LOCAL_NAME = 30,
+		CD_COMPRESSED_SIZE = 20,
+		CD_UNCOMPRESSED_SIZE = 24,
+		CD_NAME_LENGTH = 28,
+		CD_EXTRA_LENGTH = 30,
+		CD_NAME = 46,
+		EOCD_ENTRY_COUNT = 8,
+		EOCD_TOTAL_ENTRY_COUNT = 10,
+		EOCD_CD_SIZE = 12,
+		EOCD_CD_OFFSET = 16,
+	};
+	const uint8_t local[] = {
+		'P', 'K', 3, 4, 45,
+		[26] = 1, [LOCAL_NAME] = 'a',
+	};
+	const uint8_t central[] = {
+		'P', 'K', 1, 2, 45, 0, 45,
+		[CD_COMPRESSED_SIZE] = 255, 255, 255, 255,
+		[CD_UNCOMPRESSED_SIZE] = 255, 255, 255, 255,
+		[CD_NAME_LENGTH] = 1, [CD_EXTRA_LENGTH] = extra_len, [CD_NAME] = 'a',
+	};
+	const uint8_t eocd[22] = {
+		'P', 'K', 5, 6,
+		[EOCD_ENTRY_COUNT] = 1, [EOCD_TOTAL_ENTRY_COUNT] = 1,
+		[EOCD_CD_SIZE] = sizeof(central) + extra_len,
+		[EOCD_CD_OFFSET] = sizeof(local),
+	};
+	char path[] = "/tmp/yazc-zip64-test.XXXXXX";
+	int fd = mkstemp(path);
+
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(write(fd, local, sizeof(local)), sizeof(local));
+	ck_assert_int_eq(write(fd, central, sizeof(central)), sizeof(central));
+	ck_assert_int_eq(write(fd, extra, extra_len), (ssize_t)extra_len);
+	ck_assert_int_eq(write(fd, eocd, sizeof(eocd)), sizeof(eocd));
+	ck_assert_int_eq(close(fd), 0);
+
+	ck_assert_int_eq(zc_zip_new_from_filename(path, &zip), 0);
+	int status = zc_zip_open(zip);
+	ck_assert_int_eq(unlink(path), 0);
+	return status;
+}
+
+START_TEST(test_zip64_reads_sizes_after_unrelated_extra_field)
+{
+	ck_assert_int_eq(zc_zip_new_from_filename(DATADIR "zip64-extra.zip", &zip), 0);
+	ck_assert_int_eq(zc_zip_open(zip), 0);
+	const struct zc_zip_info *entry = zc_zip_info_next(zip, NULL);
+	ck_assert_ptr_nonnull(entry);
+	ck_assert_str_eq(zc_zip_info_name(entry), "hello.txt");
+	ck_assert_uint_eq(zc_zip_info_size(entry), 6);
+	ck_assert_uint_eq(zc_zip_info_compressed_size(entry), 6);
+}
+END_TEST
+
+START_TEST(test_zip64_rejects_missing_tag)
+{
+	const uint8_t extra[20] = { 2, 0, 16, 0 };
+
+	ck_assert_int_eq(open_zip_with_extra(extra, sizeof(extra)), -1);
+}
+END_TEST
+
+START_TEST(test_zip64_rejects_truncated_payload)
+{
+	const uint8_t extra[12] = { 1, 0, 16, 0 };
+
+	ck_assert_int_eq(open_zip_with_extra(extra, sizeof(extra)), -1);
+}
+END_TEST
+
+START_TEST(test_zip64_rejects_missing_required_size)
+{
+	const uint8_t extra[12] = { 1, 0, 8, 0 };
+
+	ck_assert_int_eq(open_zip_with_extra(extra, sizeof(extra)), -1);
 }
 END_TEST
 
@@ -275,6 +359,10 @@ Suite *zip_suite(void)
 	tcase_add_test(tc_core, test_zc_zip_info_encrypted);
 	tcase_add_test(tc_core, test_zc_zip_info_encrypted_2);
 	tcase_add_test(tc_core, test_zc_zip_info_non_encrypted);
+	tcase_add_test(tc_core, test_zip64_reads_sizes_after_unrelated_extra_field);
+	tcase_add_test(tc_core, test_zip64_rejects_missing_tag);
+	tcase_add_test(tc_core, test_zip64_rejects_truncated_payload);
+	tcase_add_test(tc_core, test_zip64_rejects_missing_required_size);
 	suite_add_tcase(s, tc_core);
 
 	return s;

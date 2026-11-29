@@ -51,9 +51,70 @@ fi
 "$YAZC" info "$test_srcdir/noradi.zip" >"$tmpdir/info.out" 2>"$tmpdir/info.err"
 grep -q "^INDEX NAME" "$tmpdir/info.out"
 
+"$YAZC" info "$test_srcdir/test_non_encrypted.zip" >"$tmpdir/info-alignment.out"
+{
+	printf '%s%-24s\n' 'INDEX NAME        OFFSETS       SIZE  CSIZE ' 'ENCRYPTED HEADER'
+	cat <<'EOF'
+    0 config.h    -1 66   1006  2898  940   000000000000000000000000
+    1 config.h.in -1 1075 1929  2647  854   000000000000000000000000
+    2 config.log  -1 1997 10537 31002 8540  000000000000000000000000
+EOF
+} >"$tmpdir/info-alignment.expected"
+diff -u "$tmpdir/info-alignment.expected" "$tmpdir/info-alignment.out"
+
 "$YAZC" dictionary -d "$test_srcdir/dict.txt" "$test_srcdir/noradi.zip" \
 	>"$tmpdir/dictionary.out" 2>"$tmpdir/dictionary.err"
 grep -q "Password is: noradi" "$tmpdir/dictionary.out"
+
+"$YAZC" dictionary --help >"$tmpdir/dictionary-help.out" \
+	2>"$tmpdir/dictionary-help.err"
+grep -q -- "--markov" "$tmpdir/dictionary-help.err"
+grep -q -- "--markov-threshold" "$tmpdir/dictionary-help.err"
+grep -q -- "--max-candidates" "$tmpdir/dictionary-help.err"
+
+for limit in -1 ' -1' -18446744073709551615 0 18446744073709551616; do
+	if "$YAZC" dictionary --markov --max-candidates="$limit" \
+		"$test_srcdir/noradi.zip" \
+		>"$tmpdir/invalid-limit.out" 2>"$tmpdir/invalid-limit.err"; then
+		echo "dictionary accepted invalid candidate limit: $limit" >&2
+		exit 1
+	fi
+	grep -q 'maximum candidate count must be a positive integer' \
+		"$tmpdir/invalid-limit.err"
+done
+
+"$YAZC" dictionary --markov -d "$test_srcdir/markov.txt" \
+	--min-length 6 --length 6 --markov-threshold 5 --threads 1 -S \
+	"$test_srcdir/noradi.zip" \
+	>"$tmpdir/markov.out" 2>"$tmpdir/markov.err"
+grep -q '^Training words: 5$' "$tmpdir/markov.out"
+grep -q '^Length search order: 6$' "$tmpdir/markov.out"
+grep -q '^Worker threads: 1$' "$tmpdir/markov.out"
+grep -Eq '^Estimated passwords tested: [1-9][0-9]*$' "$tmpdir/markov.out"
+grep -q '^Password is: noradi$' "$tmpdir/markov.out"
+
+if "$YAZC" dictionary --markov -d "$test_srcdir/markov.txt" \
+	--min-length 6 --length 6 --markov-threshold 5 --threads 4 \
+	--max-candidates 9000 "$test_srcdir/noradi.zip" \
+	>"$tmpdir/markov-limit.out" 2>"$tmpdir/markov-limit.err"; then
+	echo "Markov attack ignored its candidate limit" >&2
+	exit 1
+fi
+grep -q '^Password not found$' "$tmpdir/markov-limit.out"
+
+if "$YAZC" dictionary --length 6 -d "$test_srcdir/dict.txt" \
+	"$test_srcdir/noradi.zip" \
+	>"$tmpdir/markov-required.out" 2>"$tmpdir/markov-required.err"; then
+	echo "dictionary accepted Markov options without --markov" >&2
+	exit 1
+fi
+grep -q 'require --markov' "$tmpdir/markov-required.err"
+
+"$YAZC" dictionary --markov --min-length 6 --length 6 \
+	--markov-threshold 5 --threads 1 "$test_srcdir/noradi.zip" \
+	<"$test_srcdir/markov.txt" \
+	>"$tmpdir/markov-stdin.out" 2>"$tmpdir/markov-stdin.err"
+grep -q '^Password is: noradi$' "$tmpdir/markov-stdin.out"
 
 "$YAZC" bruteforce -S -c a -l 1 "$test_srcdir/bruteforce_one_char.zip" \
 	>"$tmpdir/bruteforce.out" 2>"$tmpdir/bruteforce.err"

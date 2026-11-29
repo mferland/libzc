@@ -827,7 +827,7 @@ static void select_specialized_pipeline(struct zc_vulkan *ctx,
 		},
 	};
 	VkSpecializationInfo specialization = {
-		.mapEntryCount = sizeof(entries) / sizeof(entries[0]),
+		.mapEntryCount = ARRAY_SIZE(entries),
 		.pMapEntries = entries,
 		.dataSize = sizeof(data),
 		.pData = &data,

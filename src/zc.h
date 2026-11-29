@@ -25,12 +25,15 @@
 
 #include "crc32.h"
 
+#define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+
 #define MULT           134775813u
 #define MULTINV        3645876429u /* modular multiplicative inverse mod2^32 */
 #define KEY0           0x12345678
 #define KEY1           0x23456789
 #define KEY2           0x34567890
 #define ENC_HEADER_LEN 12
+#define ZC_HEADER_BATCH_SIZE 16
 #define HEADER_MAX     5
 #define INFLATE_CHUNK  16384
 #define POW2_16        (1 << 16)
@@ -99,11 +102,20 @@ static inline uint8_t decrypt_byte(uint32_t k)
 
 uint8_t decrypt_header(const uint8_t *buf, struct zc_key *k, uint8_t magic);
 
+/* Return a bit per matching lane; count must not exceed ZC_HEADER_BATCH_SIZE. */
+uint32_t decrypt_header_batch_portable(const struct zc_key *keys,
+				       const struct zc_header *header, size_t count);
+uint32_t decrypt_header_batch(const struct zc_key *keys,
+			      const struct zc_header *header, size_t count);
+
 bool decrypt_headers(const struct zc_key *k, const struct zc_header *h,
 		     size_t len);
 
 void decrypt(const unsigned char *in, unsigned char *out, size_t len,
 	     const struct zc_key *key);
+
+uint64_t saturating_add(uint64_t first, uint64_t second);
+uint64_t saturating_multiply(uint64_t first, uint64_t second);
 
 size_t threads_to_create(long forced);
 

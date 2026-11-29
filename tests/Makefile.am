@@ -13,7 +13,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-TESTS = basic compat zip pwstream pool bruteforce dictionary reduce plaintext_password plaintext vulkan_search cli vulkan-cli
+TESTS = basic compat zip pwstream pool bruteforce dictionary markov reduce plaintext_password plaintext vulkan_search cli vulkan-cli
 TESTS_ENVIRONMENT = YAZC='$(abs_top_builddir)/src/yazc'; export YAZC;
 
 check_PROGRAMS = basic \
@@ -23,6 +23,7 @@ check_PROGRAMS = basic \
 	pool \
 	bruteforce \
 	dictionary \
+	markov \
 	reduce \
 	plaintext_password \
 	plaintext \
@@ -43,7 +44,9 @@ EXTRA_DIST = noradi.zip \
 	test_non_encrypted.zip \
 	test.zip \
 	test_zyx.zip \
+	zip64-extra.zip \
 	dict.txt \
+	markov.txt \
 	cli \
 	vulkan-cli
 
@@ -73,6 +76,11 @@ bruteforce_LDADD = $(TEST_CORE) @CHECK_LIBS@
 dictionary_SOURCES = check_dictionary.c
 dictionary_CFLAGS = @CHECK_CFLAGS@ -I$(top_srcdir)/src
 dictionary_LDADD = $(TEST_CORE) @CHECK_LIBS@
+
+# Markov model functions
+markov_SOURCES = check_markov.c
+markov_CFLAGS = @CHECK_CFLAGS@ -I$(top_srcdir)/src
+markov_LDADD = $(TEST_CORE) @CHECK_LIBS@
 
 # pwstream related functions
 pwstream_SOURCES = check_pwstream.c

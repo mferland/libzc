@@ -44,6 +44,8 @@ libyazc_core_a_SOURCES = \
 	inflate.h \
 	log.c \
 	log.h \
+	markov.c \
+	markov.h \
 	list.h \
 	mask_scanner.l \
 	mask_parser.y \

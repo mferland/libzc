@@ -26,8 +26,9 @@
 #include "log.h"
 #include "yazc.h"
 #include "zip.h"
+#include "zc.h"
 
-#define MAX(a, b) ((a > b) ? a : b)
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
 
 static const char short_opts[] = "h";
 static const struct option long_opts[] = {
@@ -45,11 +46,80 @@ static void print_help(const char *cmdname)
 		cmdname);
 }
 
+struct info_column_widths {
+	int name;
+	int header_offset;
+	int data_begin;
+	int data_end;
+	int size;
+	int compressed_size;
+};
+
+static struct info_column_widths measure_info_columns(const struct zc_zip *zip)
+{
+	struct info_column_widths widths = {
+		.name = 8,
+		.size = sizeof("SIZE") - 1,
+		.compressed_size = sizeof("CSIZE") - 1,
+	};
+
+	for (const struct zc_zip_info *info = zc_zip_info_next(zip, NULL);
+	     info; info = zc_zip_info_next(zip, info)) {
+		int name = strlen(zc_zip_info_name(info));
+		int header_offset = snprintf(NULL, 0, "%jd",
+					     (intmax_t)zc_zip_info_crypt_header_offset(info));
+		int data_begin = snprintf(NULL, 0, "%jd",
+					  (intmax_t)zc_zip_info_offset_begin(info));
+		int data_end = snprintf(NULL, 0, "%jd",
+					(intmax_t)zc_zip_info_offset_end(info));
+		int size = snprintf(NULL, 0, "%"PRIu64, zc_zip_info_size(info));
+		int compressed_size = snprintf(NULL, 0, "%"PRIu64,
+					       zc_zip_info_compressed_size(info));
+
+		widths.name = MAX(widths.name, name);
+		widths.header_offset = MAX(widths.header_offset, header_offset);
+		widths.data_begin = MAX(widths.data_begin, data_begin);
+		widths.data_end = MAX(widths.data_end, data_end);
+		widths.size = MAX(widths.size, size);
+		widths.compressed_size = MAX(widths.compressed_size, compressed_size);
+	}
+
+	return widths;
+}
+
+static void print_info_table(const struct zc_zip *zip,
+			     const struct info_column_widths *widths)
+{
+	int offsets_width = widths->header_offset + widths->data_begin +
+			    widths->data_end + 2;
+
+	printf("%-5s %-*s %-*s %-*s %-*s %-24s\n",
+	       "INDEX", widths->name, "NAME", offsets_width, "OFFSETS",
+	       widths->size, "SIZE", widths->compressed_size, "CSIZE",
+	       "ENCRYPTED HEADER");
+
+	for (const struct zc_zip_info *info = zc_zip_info_next(zip, NULL);
+	     info; info = zc_zip_info_next(zip, info)) {
+		const uint8_t *header = zc_zip_info_enc_header(info);
+
+		printf("%5d %-*s %-*jd %-*jd %-*jd %-*"PRIu64" %-*"PRIu64" ",
+		       zc_zip_info_idx(info),
+		       widths->name, zc_zip_info_name(info),
+		       widths->header_offset, (intmax_t)zc_zip_info_crypt_header_offset(info),
+		       widths->data_begin, (intmax_t)zc_zip_info_offset_begin(info),
+		       widths->data_end, (intmax_t)zc_zip_info_offset_end(info),
+		       widths->size, zc_zip_info_size(info),
+		       widths->compressed_size, zc_zip_info_compressed_size(info));
+		for (size_t i = 0; i < ENC_HEADER_LEN; ++i)
+			printf("%02x", (unsigned int)header[i]);
+		putchar('\n');
+	}
+}
+
 static int do_info(int argc, char *argv[])
 {
 	const char *filename;
 	struct zc_zip *zip;
-	const struct zc_zip_info *info;
 	int err = EXIT_SUCCESS, c, idx;
 
 	c = getopt_long(argc, argv, short_opts, long_opts, &idx);
@@ -82,84 +152,8 @@ static int do_info(int argc, char *argv[])
 		goto err2;
 	}
 
-	size_t fn_max_len = 0, crypt_max_len = 0, offset_begin_max_len = 0,
-	       offset_end_max_len = 0, size_max_len = 0, csize_max_len = 0;
-	info = zc_zip_info_next(zip, NULL);
-	while (info) {
-		char buf[256];
-		/* filename */
-		size_t tmp1 = strlen(zc_zip_info_name(info));
-		if (tmp1 > fn_max_len)
-			fn_max_len = tmp1;
-		/* offset encrypted header */
-		snprintf(buf, sizeof(buf), "%jd",
-			 (intmax_t)zc_zip_info_crypt_header_offset(info));
-		tmp1 = strlen(buf);
-		if (tmp1 > crypt_max_len)
-			crypt_max_len = tmp1;
-		/* offset begin */
-		snprintf(buf, sizeof(buf), "%jd",
-			 zc_zip_info_offset_begin(info));
-		tmp1 = strlen(buf);
-		if (tmp1 > offset_begin_max_len)
-			offset_begin_max_len = tmp1;
-		/* offset end */
-		snprintf(buf, sizeof(buf), "%jd",
-			 zc_zip_info_offset_end(info));
-		tmp1 = strlen(buf);
-		if (tmp1 > offset_end_max_len)
-			offset_end_max_len = tmp1;
-		/* size */
-		snprintf(buf, sizeof(buf), "%"PRIu64,
-			 zc_zip_info_size(info));
-		tmp1 = strlen(buf);
-		if (tmp1 > size_max_len)
-			size_max_len = tmp1;
-		/* compressed size */
-		snprintf(buf, sizeof(buf), "%"PRIu64,
-			 zc_zip_info_compressed_size(info));
-		tmp1 = strlen(buf);
-		if (tmp1 > csize_max_len)
-			csize_max_len = tmp1;
-
-		info = zc_zip_info_next(zip, info);
-	}
-
-	printf("%-5s %*s %*s %*s %*s %-24s\n",
-	       "INDEX",
-	       (int)(-MAX(fn_max_len, 8)),
-	       "NAME",
-	       (int)(-(crypt_max_len +
-		       offset_begin_max_len +
-		       offset_end_max_len + 2)),
-	       "OFFSETS",
-	       (int)(-size_max_len),
-	       "SIZE",
-	       (int)(-csize_max_len),
-	       "CSIZE",
-	       "ENCRYPTED HEADER");
-
-	info = zc_zip_info_next(zip, NULL);
-	while (info) {
-		const uint8_t *ehdr = zc_zip_info_enc_header(info);
-		printf("%5d %*s %*jd %*jd %*jd %*"PRIu64" %*"PRIu64" %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\n",
-		       zc_zip_info_idx(info),
-		       (int)(-MAX(fn_max_len, 8)),
-		       zc_zip_info_name(info),
-		       (int)(-crypt_max_len),
-		       (intmax_t)zc_zip_info_crypt_header_offset(info),
-		       (int)(-offset_begin_max_len),
-		       (intmax_t)zc_zip_info_offset_begin(info),
-		       (int)(-offset_end_max_len),
-		       (intmax_t)zc_zip_info_offset_end(info),
-		       (int)(-MAX(size_max_len, 4)),
-		       zc_zip_info_size(info),
-		       (int)(-MAX(csize_max_len, 5)),
-		       zc_zip_info_compressed_size(info),
-		       ehdr[0], ehdr[1], ehdr[2], ehdr[3], ehdr[4], ehdr[5],
-		       ehdr[6], ehdr[7], ehdr[8], ehdr[9], ehdr[10], ehdr[11]);
-		info = zc_zip_info_next(zip, info);
-	}
+	struct info_column_widths widths = measure_info_columns(zip);
+	print_info_table(zip, &widths);
 
 	zc_zip_close(zip);
 err2:

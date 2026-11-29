@@ -27,4 +27,8 @@
 void *reallocarray(void *ptr, size_t nmemb, size_t size);
 #endif
 
+/* Size must be a multiple of alignment. Free with zc_aligned_free(). */
+void *zc_aligned_alloc(size_t alignment, size_t size);
+void zc_aligned_free(void *ptr);
+
 #endif

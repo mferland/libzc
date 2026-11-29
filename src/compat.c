@@ -20,6 +20,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#ifdef _WIN32
+#include <malloc.h>
+#endif
+
 #include "compat.h"
 
 #ifndef HAVE_REALLOCARRAY
@@ -33,3 +37,21 @@ void *reallocarray(void *ptr, size_t nmemb, size_t size)
 	return realloc(ptr, nmemb * size);
 }
 #endif
+
+void *zc_aligned_alloc(size_t alignment, size_t size)
+{
+#ifdef _WIN32
+	return _aligned_malloc(size, alignment);
+#else
+	return aligned_alloc(alignment, size);
+#endif
+}
+
+void zc_aligned_free(void *ptr)
+{
+#ifdef _WIN32
+	_aligned_free(ptr);
+#else
+	free(ptr);
+#endif
+}

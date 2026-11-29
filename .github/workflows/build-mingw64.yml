@@ -66,7 +66,7 @@ jobs:
           WINEDEBUG: -all
           WINEPREFIX: ${{ runner.temp }}/wine-prefix
         run: |
-          /usr/lib/wine/wine64 build-mingw64/yazc-v*/yazc.exe --help
+          wine build-mingw64/yazc-v*/yazc.exe --help
 
       - name: Upload Windows archive
         uses: actions/upload-artifact@v7.0.1
