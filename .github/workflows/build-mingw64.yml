@@ -66,7 +66,13 @@ jobs:
           WINEDEBUG: -all
           WINEPREFIX: ${{ runner.temp }}/wine-prefix
         run: |
-          wine build-mingw64/yazc-v*/yazc.exe --help
+          version=$(./configure --version | sed -n '1s/^yazc configure //p')
+          test -n "$version"
+          unzip -q "build-mingw64/yazc-v${version}-win64.zip" -d "$RUNNER_TEMP/windows-package"
+          exe="$RUNNER_TEMP/windows-package/yazc-v${version}/yazc.exe"
+          wine "$exe" --help
+          wine "$exe" --version > "$RUNNER_TEMP/windows-version" 2>&1
+          tr -d '\r' < "$RUNNER_TEMP/windows-version" | grep -Fx "yazc $version"
 
       - name: Upload Windows archive
         uses: actions/upload-artifact@v7.0.1

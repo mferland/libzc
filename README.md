@@ -11,39 +11,50 @@
 # Overview
 
 `yazc` (Yet Another Zip Cracker) is a simple command-line application for
-recovering passwords and encryption keys from legacy ZIP archives.
+recovering passwords and encryption keys from legacy ZIP archives that use
+traditional ZipCrypto encryption. It does not support AES-encrypted ZIP archives.
 
 The project builds and installs a single executable, `yazc`. Its attack modes
 and archive-inspection support are available as subcommands; there is no
 separate library or collection of helper executables to install.
 
-# Dependencies
-
-On Ubuntu, install the required packages with:
-
-    sudo apt install -y autoconf automake bison flex zlib1g-dev pkg-config
-
-The Vulkan brute-force backend is built automatically when the Vulkan headers
-and loader development package are available. On Ubuntu, install
-`libvulkan-dev`. Use `./configure --disable-vulkan` to build without it. The
-runtime also needs a Vulkan driver exposing a compute-capable device.
-
-Building the unit tests also requires
-[Check](https://github.com/libcheck/check).
-
 # Installation
 
-Clone, configure, compile, and install the project:
+On Ubuntu, install the build dependencies:
 
-    git clone https://github.com/mferland/libzc.git
-    cd libzc
-    ./autogen.sh
-    ./configure CFLAGS='-O3 -ffast-math -march=native -mtune=native'
+    sudo apt install build-essential zlib1g-dev pkg-config
+
+Install `libvulkan-dev` to build the experimental Vulkan backend. It also
+requires a Vulkan driver with a compute-capable device at runtime. Pass
+`--disable-vulkan` to `./configure` for a CPU-only build. Install the
+`check` package if you want to run `make check`.
+
+## Release tarball
+
+Download `yazc-1.0.0.tar.gz` from the project's releases, then build and
+install it:
+
+    tar xf yazc-1.0.0.tar.gz
+    cd yazc-1.0.0
+    ./configure
     make
     sudo make install
 
-This installs `yazc`, its manual page, and this README. Run `yazc --help` to
-list the available subcommands.
+## Git checkout
+
+Install the additional build tools to generate the configure script and
+parser:
+
+    sudo apt install git autoconf automake bison flex
+    git clone https://github.com/mferland/libzc.git
+    cd libzc
+    ./autogen.sh
+    ./configure
+    make
+    sudo make install
+
+Both methods install `yazc`, its manual page, and this README. Run
+`yazc --help` to list the available subcommands.
 
 # Usage
 

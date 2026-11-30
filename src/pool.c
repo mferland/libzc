@@ -18,7 +18,6 @@
 
 #include <pthread.h>
 #include <stdio.h>
-#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -54,45 +53,14 @@ struct threadpool {
 	long nbthreads_default;
 
 	/*
-	 * The actual number of threads created. Used in case
-	 * pthread_create fails.
+	 * The number of workers to join.
 	 */
 	long nbthreads_created;
 
-	/*
-	 * State of thread creation.
-	 *
-	 * -1: Thread creation failed. Threads will exit and call the
-	 *     cleanup handler.
-	 *  0: Default value. Threads creation not yet finished.
-	 *  1: Thread creation successful. Threads will start working.
-	 */
-	int pthread_create_err;
-
-	/*
-	 * Indicates whether or not the threads support
-	 * cancellation. Description of each mode:
-	 *
-	 * - If support_cancel is 'true', the thread will wait for
-	 *   work units to appear on the work queue, if cancelled the
-	 *   thread will move to the cleanup queue and signal the main
-	 *   thread. In this mode, the thread will exit when the
-	 *   do_work() function returns.
-	 *
-	 * - If support_cancel in 'false', the thread will wait for
-	 *   work units to appear on the work queue. Since threads
-	 *   cannot be cancelled, the main thread has to wait for all
-	 *   threads to be idle and then set the 'exit_thread' flag
-	 *   signalling to the idling threads that they should now
-	 *   exit (i.e.: call pthread_exit()). In this mode, the
-	 *   threads will return waiting for more work when the work
-	 *   queue is empty.
-	 */
+	/* Whether workers can cancel their siblings. */
 	bool support_cancel;
 
 	size_t next_worker_index;
-
-	/* struct worker *next_worker; */
 
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
@@ -103,7 +71,6 @@ struct worker {
 	pthread_t id;
 	int idx;
 	uint32_t cancel_siblings : 1;
-	uint32_t thread_created : 1;
 	struct threadpool *pool;
 
 	/*
@@ -261,79 +228,32 @@ static void *work(void *p)
 		return _work(w);
 }
 
-static void dealloc_workers(struct threadpool *p)
-{
-	struct worker *w, *tmp;
-	list_for_each_entry_safe(w, tmp, &p->active_head, list) {
-		list_del(&w->list);
-		free(w);
-	}
-}
-
-static void start_fail_cleanup(struct threadpool *p)
-{
-	long left = p->nbthreads_created;
-
-	while (left) {
-		pthread_mutex_lock(&p->mutex);
-		while (list_empty(&p->cleanup_head))
-			pthread_cond_wait(&p->cond, &p->mutex);
-		struct worker *w, *tmp;
-		list_for_each_entry_safe(w, tmp, &p->cleanup_head, list) {
-			list_del(&w->list);
-			int err = pthread_join(w->id, NULL);
-			if (err)
-				fatal("pthread_join() failed: %s\n",
-				      strerror(err));
-			free(w);
-			--left;
-		}
-		pthread_mutex_unlock(&p->mutex);
-	}
-
-	/* delete workers for which a thread was not created */
-	dealloc_workers(p);
-}
-
-static int create_threads(struct threadpool *p)
+static void create_threads(struct threadpool *p)
 {
 	struct worker *w;
 
-	p->nbthreads_created = 0;
-
 	pthread_mutex_lock(&p->mutex);
-	p->pthread_create_err = 0;
 	list_for_each_entry(w, &p->active_head, list) {
-		if (pthread_create(&w->id, NULL, work, w)) {
-			fputs("pthread_create() failed", stderr);
-			pthread_mutex_unlock(&p->mutex);
-			start_fail_cleanup(p);
-			return -1;
-		}
+		int err = pthread_create(&w->id, NULL, work, w);
+		if (err)
+			fatal("thread pool: pthread_create() failed: %s\n",
+			      strerror(err));
 		++p->nbthreads_created;
 	}
 	pthread_mutex_unlock(&p->mutex);
-
-	return 0;
 }
 
-static int allocate_workers(struct threadpool *p, long nbthreads)
+static void allocate_workers(struct threadpool *p, long nbthreads)
 {
 	for (long i = 0; i < nbthreads; ++i) {
 		struct worker *w = calloc(1, sizeof(struct worker));
-		if (!w) {
-			perror("calloc() failed");
-			if (i > 0)
-				dealloc_workers(p);
-			return -1;
-		}
+		if (!w)
+			fatal("thread pool: worker allocation failed\n");
 		w->pool = p;
 		w->idx = i;
-		w->cancel_siblings = 0;
 		INIT_LIST_HEAD(&w->waiting_head);
 		list_add(&w->list, &p->active_head);
 	}
-	return 0;
 }
 
 /**
@@ -418,8 +338,7 @@ void threadpool_submit_work(struct threadpool *p, struct list_head *list)
 
 void threadpool_submit_wait(struct threadpool *p)
 {
-	if (create_threads(p))
-		fatal("create_threads failed\n");
+	create_threads(p);
 
 	/* indicates that we are ready, all of the other threads can
 	 * now proceed */

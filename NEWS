@@ -1,6 +1,53 @@
 yazc Release Notes
 ==================
 
+1.0.0 (changes since v0.4.3)
+----------------------------
+
+The installed libzc library, development headers, and helper executables
+have been replaced by a single yazc CLI. Migrate scripts to the yazc
+subcommands and keep v0.4.3 where an application still needs the libzc
+API or ABI.
+
+Password and key recovery is limited to traditional ZipCrypto. AES-encrypted
+ZIP archives are unsupported.
+
+* The dictionary command can train a first-order Markov model and use
+  multiple CPU workers to search generated candidates.
+* The experimental Vulkan command runs brute-force searches on a Vulkan
+  compute device when the build and runtime support it.
+* CPU brute force supports per-position masks and uses runtime AVX2
+  dispatch on supported CPUs for batches of ZIP header checks. Other CPUs
+  use the portable implementation.
+* ZIP64 support handles large archive offsets and sizes. ZIP64 extra
+  fields are validated before decoding. Split archives remain unsupported.
+* Thread-pool startup reports worker allocation and creation errors and
+  exits promptly.
+
+Release tarball installation
+
+    tar xf yazc-1.0.0.tar.gz
+    cd yazc-1.0.0
+    ./configure
+    make
+    sudo make install
+
+The tarball includes the generated configure script and parser. Build
+with a C toolchain, zlib development headers, and pkg-config.
+
+Git checkout installation
+
+    git clone https://github.com/mferland/libzc.git
+    cd libzc
+    git checkout v1.0.0
+    ./autogen.sh
+    ./configure
+    make
+    sudo make install
+
+A Git checkout additionally requires Autoconf, Automake, Bison, and Flex.
+See README.md for optional Vulkan and test dependencies.
+
 0.1.0 (2015-05-09)
 
     * First release featuring bruteforce, dictionary and plaintext
