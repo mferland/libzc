@@ -39,7 +39,7 @@ tar xf debian.tar -C "${PF}"
 cd "${PF}"
 
 echo "Creating debian package..."
-debuild
+debuild -sa "$@"
 
 # Next:
 # - dput mentors ${PN}_${PV}-1_amd64.changes

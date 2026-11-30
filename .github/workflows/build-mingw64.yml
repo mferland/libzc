@@ -49,8 +49,7 @@ jobs:
           git clone --no-checkout https://git.code.sf.net/p/pthreads4w/code pthreads4w
           git -C pthreads4w checkout --detach "$PTHREADS4W_COMMIT"
           cd pthreads4w
-          cp ${GITHUB_WORKSPACE}/docker/mingw64/0001-Temp-Makefile-fix.patch .
-          git apply 0001-Temp-Makefile-fix.patch
+          git apply "$GITHUB_WORKSPACE/scripts/patches/pthreads4w-makefile.patch"
           autoreconf --install
           ./configure --prefix=/usr/x86_64-w64-mingw32/local --host=x86_64-w64-mingw32
           make clean GC
@@ -58,7 +57,7 @@ jobs:
 
       - name: Run build script
         run: |
-          scripts/build-mingw64.sh ${GITHUB_WORKSPACE}
+          scripts/build-mingw64.sh "$GITHUB_WORKSPACE"
 
       - name: Smoke test Windows executable
         env:
@@ -66,7 +65,7 @@ jobs:
           WINEDEBUG: -all
           WINEPREFIX: ${{ runner.temp }}/wine-prefix
         run: |
-          version=$(./configure --version | sed -n '1s/^yazc configure //p')
+          version=$(git show HEAD:configure.ac | sed -n 's/^AC_INIT(\[yazc\],\[\([0-9][0-9.]*\)\].*/\1/p')
           test -n "$version"
           unzip -q "build-mingw64/yazc-v${version}-win64.zip" -d "$RUNNER_TEMP/windows-package"
           exe="$RUNNER_TEMP/windows-package/yazc-v${version}/yazc.exe"
