@@ -39,15 +39,6 @@ jobs:
             image: fedora:44
             artifact: fedora-44
             experimental: false
-          - name: Clang 22 on Debian 13
-            image: silkeh/clang:22-trixie
-            artifact: clang-22-debian-13
-            cc: "clang"
-            experimental: false
-          - name: GCC 16.2 on Debian 13
-            image: gcc:16.2.0-trixie
-            artifact: gcc-16.2-debian-13
-            experimental: false
           - name: Debian unstable
             image: debian:unstable
             artifact: debian-unstable
@@ -61,9 +52,6 @@ jobs:
         uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
-
-      - if: ${{ matrix.cc }}
-        run: echo CC=${{ matrix.cc }} >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: |

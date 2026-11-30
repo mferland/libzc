@@ -1,7 +1,7 @@
 Source: yazc
 Priority: optional
 Maintainer: Marc Ferland <marc.ferland@gmail.com>
-Build-Depends: debhelper (>= 11), zlib1g-dev, check, pkgconf
+Build-Depends: debhelper (>= 11), bison, flex, zlib1g-dev, check, pkgconf
 Standards-Version: 4.6.2
 Section: utils
 Rules-Requires-Root: no

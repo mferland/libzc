@@ -56,6 +56,25 @@ parser:
 Both methods install `yazc`, its manual page, and this README. Run
 `yazc --help` to list the available subcommands.
 
+## Development builds
+
+From a fresh Git checkout, run `./autogen.sh` and configure with
+`CC=gcc ./configure` or `CC=clang ./configure`. Run `make check` with
+the `check` package installed, and run `make distcheck` to verify the
+source distribution. Run `make distclean` before switching compilers
+in the same checkout.
+
+## Debian packaging
+
+On Debian, install the Git checkout build dependencies above along with
+`check`, `debhelper`, `devscripts`, and `pkgconf`. From the repository
+root, run `./scripts/builddeb -us -uc` for an unsigned local build.
+The script recreates `build-deb/` using the committed source and
+Debian packaging at `HEAD`.
+
+GitHub Actions builds the Windows ZIP and smoke-tests the enclosed
+executable under Wine.
+
 # Usage
 
 There are currently four attack modes available:
