@@ -32,7 +32,7 @@ void zc_log(int priority, const char *file __attribute__((__unused__)),
 	    int line __attribute__((__unused__)), const char *fn,
 	    const char *format, ...)
 {
-	va_list args;
+	va_list args = {0};
 
 	va_start(args, format);
 	if (fn)
@@ -50,7 +50,7 @@ void zc_log(int priority, const char *file __attribute__((__unused__)),
 void zc_trace(const char *file, int line, const char *fn, const char *format,
 	      ...)
 {
-	va_list args;
+	va_list args = {0};
 
 	va_start(args, format);
 	fprintf(stderr, "trace: %s:%d:%s: ", file, line, fn);
@@ -60,7 +60,7 @@ void zc_trace(const char *file, int line, const char *fn, const char *format,
 
 void fatal(const char *format, ...)
 {
-	va_list args;
+	va_list args = {0};
 
 	va_start(args, format);
 	vfprintf(stderr, format, args);

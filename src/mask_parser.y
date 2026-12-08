@@ -24,7 +24,7 @@ void mask_scanner_reset(void);
 
 void yyerror(const char *format, ...)
 {
-	va_list args;
+	va_list args = {0};
 
 	va_start(args, format);
 	fprintf(stderr, "mask parse error: ");
